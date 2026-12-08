@@ -109,8 +109,10 @@ class ScreenToolsTest {
         nothingActed()
     }
 
-    private fun window(id: Int, pkg: String, active: Boolean, focused: Boolean, cls: String = "", kind: WindowKind = WindowKind.APPLICATION) =
-        ScreenWindow(id, kind, active, focused, pkg, cls)
+    private fun window(
+        id: Int, pkg: String, active: Boolean, focused: Boolean, cls: String = "", kind: WindowKind = WindowKind.APPLICATION,
+        bounds: Bounds? = null,
+    ) = ScreenWindow(id, kind, active, focused, pkg, cls, bounds)
 
     private val card = "org.aevora.agent.ui.ApprovalActivity"
 
@@ -118,7 +120,7 @@ class ScreenToolsTest {
     fun anAgentWindowThatIsActiveButNotFocusedDoesNotBlockTheAppInFront() {
         // The live bug: after a card was answered, the agent's window stayed the active one while Chrome had focus.
         screen.windowList = listOf(
-            window(7, "org.aevora.agent", active = true, focused = false, cls = card),
+            window(7, "org.aevora.agent", active = true, focused = false, cls = card, bounds = Bounds(0, 0, 1080, 2400)),
             window(6, "com.android.chrome", active = false, focused = true),
         )
         assertEquals("com.android.chrome", tools.foreground())
@@ -176,6 +178,65 @@ class ScreenToolsTest {
             reason(tools.check("tap")!!),
         )
         nothingActed()
+    }
+
+    @Test
+    fun anActiveBankBesideAFocusedWindowThatCannotBeReadRefusesWithoutNamingIt() {
+        screen.windowList = listOf(
+            window(6, "", active = false, focused = true),
+            window(7, "com.chase.bank", active = true, focused = false),
+        )
+        assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(tools.checkFront(guardian.tools.getValue("list_notifications"))!!))
+        assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(tools.check("read_screen")!!))
+        assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(tools.check("open_app")!!))
+        assertEquals("com.chase.bank", tools.foreground()) // Guardian's sensitive-app floor applies
+        nothingActed()
+    }
+
+    @Test
+    fun anActiveWindowThatCannotBeReadMakesTheAppInFrontUnknown() {
+        screen.windowList = listOf(
+            window(7, "", active = true, focused = false),
+            window(6, "com.android.chrome", active = false, focused = true),
+        )
+        assertEquals("", tools.foreground())
+        assertEquals("the app in front is unknown (seen: com.android.chrome; active: unreadable)", reason(tools.check("open_app")!!))
+        assertEquals(ResultStatus.ERROR, tools.check("read_screen")!!.status)
+        nothingActed()
+    }
+
+    @Test
+    fun tapNeverLandsOnAnAgentWindowBesideTheAppInFront() {
+        // Split screen: the approval card in the lower half, Chrome focused in the upper half.
+        screen.windowList = listOf(
+            window(7, "org.aevora.agent", active = false, focused = false, cls = card, bounds = Bounds(0, 1200, 1080, 2400)),
+            window(6, "com.android.chrome", active = true, focused = true, bounds = Bounds(0, 0, 1080, 1200)),
+        )
+        val chrome = "com.android.chrome"
+        for (r in listOf(req("tap", "x" to n(540), "y" to n(1800)), req("tap", "node_id" to n(4)))) { // node 4 is at 990,1850
+            val out = runNow(r, chrome)
+            assertEquals(ResultStatus.BLOCKED, out.status)
+            assertEquals(ScreenTools.OWN_WINDOW_AT, reason(out))
+        }
+        assertEquals(ScreenTools.OWN_WINDOW, reason(runNow(req("scroll", "direction" to s("down")), chrome)))
+        assertEquals(emptyList<String>(), screen.acts)
+        assertEquals(ResultStatus.DONE, runNow(req("tap", "x" to n(10), "y" to n(10)), chrome).status)
+        assertEquals(listOf("tap 10,10"), screen.acts)
+    }
+
+    @Test
+    fun anAgentWindowWithoutBoundsRefusesEveryActingTool() {
+        screen.windowList = listOf(
+            window(7, "org.aevora.agent", active = false, focused = false, cls = card),
+            window(6, "com.android.chrome", active = true, focused = true),
+        )
+        for (tool in ScreenTools.ACTING) assertEquals(ScreenTools.OWN_WINDOW, reason(tools.check(tool)!!))
+        assertNull(tools.check("read_screen"))
+        for (r in everyTool.filter { it.tool in ScreenTools.ACTING }) {
+            assertEquals(ResultStatus.BLOCKED, runNow(r, "com.android.chrome").status)
+        }
+        assertEquals(emptyList<String>(), screen.acts)
+        assertEquals(emptyList<String>(), launcher.launched)
     }
 
     @Test

@@ -80,15 +80,20 @@ class AgentAccessibilityService : AccessibilityService() {
         null
     }
 
-    /** Package and class are read for the active and focused windows only (a root read is a call to the app). */
+    /**
+     * The package is read for the active, focused and app windows (a root read is a call to the app;
+     * an app window beside the app in front may be the agent's own card), the class for the active
+     * and focused ones only.
+     */
     private fun views(all: List<AccessibilityWindowInfo>): List<ScreenWindow> {
         val known = synchronized(classes) { HashMap(classes) }
         return all.map { w ->
             val read = w.isActive || w.isFocused
             ScreenWindow(
                 w.id, kind(w.type), w.isActive, w.isFocused,
-                pkg = if (read) w.root?.packageName?.toString().orEmpty() else "",
+                pkg = if (read || w.type == AccessibilityWindowInfo.TYPE_APPLICATION) w.root?.packageName?.toString().orEmpty() else "",
                 cls = if (read) known[w.id].orEmpty() else "",
+                bounds = Rect().also { w.getBoundsInScreen(it) }.let { Bounds(it.left, it.top, it.right, it.bottom) },
             )
         }
     }
@@ -229,7 +234,7 @@ class AndroidScreenPort(private val context: Context) : ScreenPort {
 
     override fun settle() {
         val until = System.currentTimeMillis() + SETTLE_MS
-        while (Front.of(windows()).pkg == context.packageName && System.currentTimeMillis() < until) Thread.sleep(100)
+        while (windows().orEmpty().any { it.pkg == context.packageName } && System.currentTimeMillis() < until) Thread.sleep(100)
     }
 
     override fun root(): ScreenNode? = service?.frontRoot()?.let(::AndroidScreenNode)

@@ -142,7 +142,8 @@ enum class WindowKind(val label: String) {
 /**
  * One window of the accessibility window list, top first. [pkg] is its root node's package and
  * [cls] the class the window's last state change named (an activity or dialog), both "" when
- * unknown; the port reads them for the active and focused windows only.
+ * unknown; the port reads [pkg] for the active, focused and app windows, [cls] for the active and
+ * focused ones only. [bounds] is where it is on the screen, null when unknown.
  */
 data class ScreenWindow(
     val id: Int,
@@ -151,6 +152,7 @@ data class ScreenWindow(
     val focused: Boolean,
     val pkg: String = "",
     val cls: String = "",
+    val bounds: Bounds? = null,
 )
 
 enum class ScrollDirection(val id: String) {

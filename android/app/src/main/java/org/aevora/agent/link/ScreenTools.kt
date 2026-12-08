@@ -20,7 +20,10 @@ import org.aevora.agent.guardian.Guardian
  * `tap`, `scroll` and `type_text` never act on settings, install or permission screens (nor does
  * `open_app` open them), and `read_screen` and `screenshot` never read the notification shade or
  * the lock screen. The acting tools ([ACTING]) are also refused while the active window is a
- * system window ([ScreenPort.systemWindowActive]: the screen-capture consent, USB and VPN dialogs).
+ * system window ([ScreenPort.systemWindowActive]: the screen-capture consent, USB and VPN dialogs),
+ * and while a window of the agent's own is listed without bounds; `tap` never lands inside a
+ * window of the agent's own (its approval card) and `scroll` never runs while one is listed, so an
+ * approval card beside the app in front cannot be approved by the agent.
  * `tap` and `type_text` also refuse to act when their target no longer reads as it did on the
  * approval card. The app in front comes from the window list ([Front]); refusals about it, except
  * the sensitive-app one, say what the device saw.
@@ -42,11 +45,22 @@ class ScreenTools(
     /** What `tap` or `type_text` is aimed at: the card's target text, or why there is none. */
     class Aim(val target: String?, val refused: ToolOutcome?)
 
-    /** For Guardian's foregroundApp: the app in front, or "" while accessibility is off. */
-    fun foreground(): String = if (port.enabled()) front().pkg else ""
+    /**
+     * For Guardian's foregroundApp: the app in front, or "" while accessibility is off. While the
+     * app in front or the other active window is sensitive, the sensitive one, so Guardian's
+     * sensitive-app floor applies even when the app in front itself is unknown.
+     */
+    fun foreground(): String {
+        if (!port.enabled()) return ""
+        val front = front()
+        return listOfNotNull(front.pkg, front.alsoActive).firstOrNull { sensitive(it) } ?: front.pkg
+    }
 
-    /** The app in front, from the window list as it is now ([Front.of]). */
-    private fun front(): Front = Front.of(port.windows())
+    /** The app in front, from the window list as it is now ([Front.of]); sensitive apps are never named in its [Front.seen]. */
+    private fun front(): Front = Front.of(port.windows()) { sensitive(it) }
+
+    /** The listed windows of the agent's own app (its approval card), on screen beside the app in front. */
+    private fun ownWindows(): List<ScreenWindow> = port.windows().orEmpty().filter { it.pkg == selfPackage }
 
     /**
      * The checks every screen tool passes: null when [tool] may go on. [expected] is the app that
@@ -55,13 +69,14 @@ class ScreenTools(
     fun check(tool: String, expected: String? = null): ToolOutcome? {
         if (!port.enabled()) return ToolOutcome.reason(ResultStatus.ERROR, ACCESSIBILITY_OFF)
         val front = front()
+        if (sensitive(front)) return ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
         val fg = front.pkg
         if (fg.isEmpty()) return ToolOutcome.reason(ResultStatus.ERROR, seen(FOREGROUND_UNKNOWN, front.seen))
-        if (sensitive(front)) return ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
         if (fg == selfPackage) return ToolOutcome.reason(ResultStatus.BLOCKED, seen(OWN_SCREEN, front.seen))
         listOfNotNull(fg, front.alsoActive).firstNotNullOfOrNull { guardian.screenOffLimits(tool, it) }
             ?.let { return ToolOutcome.reason(ResultStatus.BLOCKED, seen(it, front.seen)) }
         if (tool in ACTING && port.systemWindowActive()) return ToolOutcome.reason(ResultStatus.BLOCKED, SYSTEM_WINDOW)
+        if (tool in ACTING && ownWindows().any { it.bounds == null }) return ToolOutcome.reason(ResultStatus.BLOCKED, OWN_WINDOW)
         if (expected != null && fg != expected) return ToolOutcome.reason(ResultStatus.DENIED, seen(FOREGROUND_CHANGED, front.seen))
         return null
     }
@@ -78,8 +93,8 @@ class ScreenTools(
         port.settle()
         val front = front()
         return when {
-            front.pkg.isEmpty() -> null
             sensitive(front) -> ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
+            front.pkg.isEmpty() -> null
             front.pkg == selfPackage -> ToolOutcome.reason(ResultStatus.BLOCKED, seen(OWN_SCREEN, front.seen))
             else -> null
         }
@@ -144,7 +159,7 @@ class ScreenTools(
         }
     }
 
-    private fun sensitive(pkg: String) = guardian.isSensitiveApp(pkg, launcher.label(pkg))
+    private fun sensitive(pkg: String) = pkg.isNotEmpty() && guardian.isSensitiveApp(pkg, launcher.label(pkg))
 
     /** The app in front, or an active window that is not the focused one, is sensitive. */
     private fun sensitive(front: Front) = sensitive(front.pkg) || front.alsoActive?.let { sensitive(it) } == true
@@ -200,14 +215,22 @@ class ScreenTools(
         val id = int(args, "node_id")
         if (id != null) {
             val f = find(id) ?: return ToolOutcome.reason(ResultStatus.ERROR, NO_NODE)
-            return acted(port.tap(f.node.bounds.centerX, f.node.bounds.centerY))
+            return tapAt(f.node.bounds.centerX, f.node.bounds.centerY)
         }
-        return acted(port.tap(int(args, "x")!!, int(args, "y")!!)) // aimTap checked both
+        return tapAt(int(args, "x")!!, int(args, "y")!!) // aimTap checked both
+    }
+
+    /** An injected tap is not flagged as obscured: it never lands inside a window of the agent's own. */
+    private fun tapAt(x: Int, y: Int): ToolOutcome {
+        if (ownWindows().any { it.bounds?.contains(x, y) != false }) return ToolOutcome.reason(ResultStatus.BLOCKED, OWN_WINDOW_AT)
+        return acted(port.tap(x, y))
     }
 
     private fun scroll(args: JsonObject): ToolOutcome {
         val direction = string(args, "direction")?.let { ScrollDirection.fromId(it) }
             ?: return bad("scroll needs direction: up, down, left or right")
+        // The swipe's points are the port's; none may cross a window of the agent's own.
+        if (ownWindows().any { it.bounds?.area != 0L }) return ToolOutcome.reason(ResultStatus.BLOCKED, OWN_WINDOW)
         return acted(port.scroll(direction))
     }
 
@@ -349,6 +372,8 @@ class ScreenTools(
         const val NOT_EDITABLE = "not an editable field"
         const val NO_NODE = "no such node on the screen"
         const val ACTION_FAILED = "the action did not go through"
+        const val OWN_WINDOW = "an Aevora Agent window is on the screen"
+        const val OWN_WINDOW_AT = "that point is on an Aevora Agent window"
 
         /** A refusal about the app in front, with what the device saw ([Front.seen]); never for a sensitive app. */
         fun seen(reason: String, seen: String) = "$reason (seen: $seen)"
