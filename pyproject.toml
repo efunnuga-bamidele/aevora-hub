@@ -12,7 +12,7 @@ dependencies = ["cryptography>=42", "jsonschema>=4.18", "websockets>=13"]
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 # The Hub itself (hub/aevora_hub). fastmcp pulls in pydantic-core, a compiled (Rust) wheel.
-hub = ["fastmcp==4.2.7", "uvicorn>=0.30", "starlette>=0.40", "qrcode>=7.4"]
+hub = ["fastmcp==4.2.7", "uvicorn>=0.30", "starlette>=0.40", "qrcode>=7.4", "tzdata>=2024.1"]
 # The laptop adapter (laptop/aevora_laptop): the official MCP client for aevora-agent-mcp, and
 # jeepney (pure Python D-Bus) for the approval notification.
 laptop = ["mcp==2.3.0", "jeepney==0.9.0"]
