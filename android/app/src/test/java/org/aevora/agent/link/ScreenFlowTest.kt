@@ -82,7 +82,7 @@ class ScreenFlowTest {
         assertTrue(approvals.approve(id))
         val r = results().single()
         assertEquals(ResultStatus.DENIED, r.status)
-        assertEquals(ScreenTools.FOREGROUND_CHANGED, r.reason())
+        assertEquals(ScreenTools.seen(ScreenTools.FOREGROUND_CHANGED, "org.example.mail"), r.reason())
         assertEquals(emptyList<String>(), screen.acts)
     }
 
@@ -209,7 +209,7 @@ class ScreenFlowTest {
         share.files["a.txt"] = "hi".toByteArray()
         val cases = listOf(
             "com.chase.bank" to ScreenTools.SENSITIVE_FOREGROUND, // came up while the card waited
-            "org.aevora.agent" to ScreenTools.OWN_SCREEN, // the agent's own screen never left
+            "org.aevora.agent" to ScreenTools.seen(ScreenTools.OWN_SCREEN, "org.aevora.agent"), // the agent's own screen never left
         )
         for ((front, why) in cases) {
             val ids = listOf(
