@@ -15,6 +15,17 @@ from mcp.client.stdio import get_default_environment, stdio_client
 READ_TOOLS = frozenset({"screenshot", "list_windows", "focus_window"})
 INPUT_TOOLS = frozenset({"click", "type_text", "press_keys"})  # need ydotool: L4 decision
 TOOLS = READ_TOOLS | INPUT_TOOLS
+# Each tool's argument keys and JSON types, as in its inputSchema in aevora-agent-mcp (all
+# optional except those it lists as required). The adapter passes args through unchanged; the
+# Hub's typed tools must use these keys (hub/tests/test_arg_parity.py).
+ARGS = {
+    "screenshot": {},
+    "list_windows": {},
+    "focus_window": {"id": str},
+    "click": {"x": int, "y": int, "button": str, "double": bool},
+    "type_text": {"text": str},
+    "press_keys": {"keys": str},
+}
 
 # aevora-agent-mcp answers every tools/call with this text (isError) while it is switched off.
 AGENT_OFF_PREFIX = "Aevora Agent is off."
