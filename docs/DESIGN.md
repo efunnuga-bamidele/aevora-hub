@@ -109,7 +109,8 @@ If nobody answers the card within 120 s the action is **denied**, and Claude is 
 6. **Floors no preset can lift** (your rules made concrete):
    - **Money:** PURCHASE (tier 5) is blocked; no payment tool exists.
    - **Banking, wallet, password and authenticator apps:** the agent refuses to read or act while
-     one is in the foreground (ECHO's package list + name heuristic, ported).
+     one is in the foreground (ECHO's name heuristic, ported, plus a one-time on-device list where
+     Dele ticks his own banking and payment apps, since names like Revolut slip past the heuristic).
    - **Messages:** SEND, POST, SHARE and CALL are **always** an on-device card showing recipient and
      exact text, in every preset, with a single-use grant bound to that exact text.
    - **Disks and partitions:** no such tool exists on any device; the laptop adapter has a fixed
@@ -162,7 +163,8 @@ Files use one folder you pick once (Android's storage picker), not "all files" a
 ```text
 ActionRequest  { id, device, tool, args, category, tier, issued_at, expires_at, hub_sig }
 ActionResult   { id, status: done|denied|blocked|expired|error, result, device_sig, audit_ref }
-Heartbeat      { device, battery, preset, kill: bool, app_version, sig }
+Heartbeat      { device, battery, preset, kill: bool, app_version, issued_at, seq, sig }
+PairAccept     { device_id, device_pubkey, device_name, hub_sig }
 ```
 
 One `shared/protocol/schema.json` and one `shared/guardian/taxonomy.json` feed both the Python
