@@ -158,6 +158,10 @@ class Guardian(taxonomyJson: String, private val picklist: () -> Set<String> = {
             otpPatterns.any { it.matcher(text).find() }
     }
 
+    /** [looksSecret] over text shown in parts (a title and its text, a label and its value), joined by newlines. */
+    fun looksSecretJoined(vararg parts: String?): Boolean =
+        looksSecret(parts.filterNot { it.isNullOrEmpty() }.joinToString("\n"))
+
     /** The preset rule alone, before any floor. */
     fun presetDecision(category: String, preset: String): Decision {
         val rule = rules[preset] ?: throw IllegalArgumentException("unknown preset: $preset")

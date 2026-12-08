@@ -188,8 +188,12 @@ class FakeScreen(
     var shot: Capture = Capture.Png(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()), 576, 1280)
     var captures = 0
 
+    /** A system window (TYPE_SYSTEM) is the active one, e.g. the screen-capture consent. */
+    var systemWindow = false
+
     override fun enabled() = on
     override fun foreground() = front
+    override fun systemWindowActive() = systemWindow
     override fun settle() {
         settles++
         onSettle()

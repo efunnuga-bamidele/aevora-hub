@@ -303,14 +303,14 @@
     },
     "otp_patterns": {
       "origin": "hub",
-      "note": "One-time codes in either order: a 4-8 digit code (or 3-4 + 3-4 digits split by a space or dash) within 40 characters before or after code, OTP, one-time, passcode, PIN, verification, verify, 2FA or token. Digits joined to a longer number, a price, a time or a date by . , : / space or dash are not a code. ECHO's secret_word only matches the keyword first; it stays as ported.",
+      "note": "One-time codes in either order: a 4-8 digit code (or 3-4 + 3-4 digits split by a space or dash, or 4-8 digits each split by one space) within 40 characters, line breaks included, before or after code, código, senha, OTP, one-time (one time password too), passcode, PIN, verification, verify, 2FA, token, sign in or log in/login. Digits joined to a longer number, a price, a time or a date by . , : / space or dash are not a code. Text shown in parts (a notification's title and text, a screen label and its value) is checked joined by a newline (looks_secret_joined). ECHO's secret_word only matches the keyword first; it stays as ported.",
       "patterns": [
         {
-          "pattern": "\\b(?:codes?|otp|one[- ]?time|passcodes?|pins?|verification|verify|2fa|tokens?)\\b.{0,40}?(?<![\\d£$€])(?<![\\d£$€][.,:/ -])(?:\\d{3,4}[ -]\\d{3,4}|\\d{4,8})(?![.,:/ -]?\\d)",
+          "pattern": "\\b(?:codes?|c[óo]digos?|senhas?|otp|one[- ]?time|passcodes?|pins?|verification|verify|2fa|tokens?|sign[- ]?in|log[- ]?in)\\b[\\s\\S]{0,40}?(?<![\\d£$€])(?<![\\d£$€][.,:/ -])(?:\\d{3,4}[ -]\\d{3,4}|\\d(?: \\d){3,7}|\\d{4,8})(?![.,:/ -]?\\d)",
           "ignore_case": true
         },
         {
-          "pattern": "(?<![\\d£$€])(?<![\\d£$€][.,:/ -])(?:\\d{3,4}[ -]\\d{3,4}|\\d{4,8})(?![.,:/ -]?\\d).{0,40}?\\b(?:codes?|otp|one[- ]?time|passcodes?|pins?|verification|verify|2fa|tokens?)\\b",
+          "pattern": "(?<![\\d£$€])(?<![\\d£$€][.,:/ -])(?:\\d{3,4}[ -]\\d{3,4}|\\d(?: \\d){3,7}|\\d{4,8})(?![.,:/ -]?\\d)[\\s\\S]{0,40}?\\b(?:codes?|c[óo]digos?|senhas?|otp|one[- ]?time|passcodes?|pins?|verification|verify|2fa|tokens?|sign[- ]?in|log[- ]?in)\\b",
           "ignore_case": true
         }
       ]
@@ -335,12 +335,12 @@
   },
   "screen_off_limits": {
     "origin": "hub",
-    "note": "Android screens the screen tools may not use, checked against the app in front (and open_app's package) at decision time and again right before acting. Reading Settings is fine; acting on it is not, so settings, installs and permissions stay with the owner.",
+    "note": "Android screens the screen tools may not use, checked against the app in front (and open_app's package) at decision time and again right before acting. Reading Settings is fine; acting on it is not, so settings, installs and permissions stay with the owner. SystemUI is off-limits to acting tools too (the screen-capture consent, USB and VPN dialogs live there), and the Android agent also refuses acting tools while the active window is a system window.",
     "rules": [
       {
         "id": "system_settings",
         "packages": {
-          "pattern": "^com\\.android\\.settings$|\\.settings$|packageinstaller|permissioncontroller|^com\\.android\\.vending$|^com\\.google\\.android\\.gms$|^com\\.miui\\.securitycenter$|^com\\.sec\\.android\\.app\\.samsungapps$|^com\\.xiaomi\\.mipicks$",
+          "pattern": "^com\\.android\\.settings$|\\.settings$|packageinstaller|permissioncontroller|^com\\.android\\.vending$|^com\\.google\\.android\\.gms$|^com\\.miui\\.securitycenter$|^com\\.sec\\.android\\.app\\.samsungapps$|^com\\.xiaomi\\.mipicks$|^com\\.android\\.settings\\.intelligence$|^com\\.android\\.systemui$|^com\\.android\\.vpndialogs$|^com\\.android\\.certinstaller$|^com\\.lbe\\.security\\.miui$|^com\\.xiaomi\\.market$",
           "ignore_case": true
         },
         "tools": [

@@ -19,12 +19,14 @@ import org.aevora.agent.guardian.Guardian
  * `screen_off_limits` ([Guardian.screenOffLimits]) is checked at the same two points: `open_app`,
  * `tap`, `scroll` and `type_text` never act on settings, install or permission screens (nor does
  * `open_app` open them), and `read_screen` and `screenshot` never read the notification shade or
- * the lock screen. `tap` and `type_text` also refuse to act when their target no longer reads as
- * it did on the approval card.
+ * the lock screen. The acting tools ([ACTING]) are also refused while the active window is a
+ * system window ([ScreenPort.systemWindowActive]: the screen-capture consent, USB and VPN dialogs).
+ * `tap` and `type_text` also refuse to act when their target no longer reads as it did on the
+ * approval card.
  *
  * Node ids are positions in `read_screen`'s list (pre-order, visible text, editable and password
  * nodes only, at most [MAX_NODES]). Password fields are never read or typed into; secret-looking
- * text is replaced by "[hidden]". A screenshot is taken straight after the re-check and kept only
+ * text (on its own or read with its neighbours, see [collect]) is replaced by "[hidden]". A screenshot is taken straight after the re-check and kept only
  * if the same, still allowed, app is in front once it is taken.
  */
 class ScreenTools(
@@ -53,6 +55,7 @@ class ScreenTools(
         if (sensitive(fg)) return ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
         if (fg == selfPackage) return ToolOutcome.reason(ResultStatus.BLOCKED, OWN_SCREEN)
         guardian.screenOffLimits(tool, fg)?.let { return ToolOutcome.reason(ResultStatus.BLOCKED, it) }
+        if (tool in ACTING && port.systemWindowActive()) return ToolOutcome.reason(ResultStatus.BLOCKED, SYSTEM_WINDOW)
         if (expected != null && fg != expected) return ToolOutcome.reason(ResultStatus.DENIED, FOREGROUND_CHANGED)
         return null
     }
@@ -219,21 +222,49 @@ class ScreenTools(
 
     private fun find(id: Int): Found? = if (id !in 0 until MAX_NODES) null else collect(id + 1).first.getOrNull(id)
 
-    /** Up to [limit] listed nodes in pre-order, and whether more were left out. */
+    /**
+     * Up to [limit] listed nodes in pre-order, and whether more were left out. A node's text is
+     * hidden when it looks secret on its own, or read together with the listed text just before or
+     * just after it (a "Verification code" label and its "482913": both are hidden), or when it is
+     * an editable field holding 4-8 digits only (a code typed or autofilled into it).
+     */
     private fun collect(limit: Int): Pair<List<Found>, Boolean> {
-        val out = ArrayList<Found>()
+        val raw = ArrayList<Pair<ScreenNode, String?>>()
         val stack = ArrayDeque<ScreenNode>()
         port.root()?.let { stack.addLast(it) }
-        while (stack.isNotEmpty()) {
+        while (stack.isNotEmpty() && raw.size <= limit) { // one past the limit: the last node's next neighbour
             val node = stack.removeLast()
             node.children().asReversed().forEach { stack.addLast(it) }
             if (!node.visible) continue
             val text = if (node.password) null else (node.text()?.takeIf { it.isNotBlank() } ?: node.description()?.takeIf { it.isNotBlank() })
             if (!node.password && !node.editable && text == null) continue
-            if (out.size == limit) return out to true
-            out += Found(out.size, node, text?.let { if (guardian.looksSecret(it)) HIDDEN else it })
+            raw += node to text
         }
-        return out to false
+        val texts = raw.map { it.second }
+        val alone = texts.map { it != null && guardian.looksSecret(it) }
+        val shown = raw.take(limit).mapIndexed { i, (node, text) ->
+            val before = neighbour(texts, i, -1)
+            val after = neighbour(texts, i, +1)
+            // A neighbour that is secret on its own is hidden by itself; it does not hide this text too.
+            val hide = text != null && (
+                alone[i] ||
+                    (before != null && !alone[before] && guardian.looksSecretJoined(texts[before], text)) ||
+                    (after != null && !alone[after] && guardian.looksSecretJoined(text, texts[after])) ||
+                    (node.editable && CODE_ENTRY.matches(text.trim()))
+                )
+            Found(i, node, if (hide) HIDDEN else text)
+        }
+        return shown to (raw.size > limit)
+    }
+
+    /** The position of the nearest listed text before ([step] -1) or after (+1) position [i], or null. */
+    private fun neighbour(texts: List<String?>, i: Int, step: Int): Int? {
+        var j = i + step
+        while (j in texts.indices) {
+            if (texts[j] != null) return j
+            j += step
+        }
+        return null
     }
 
     private fun acted(ok: Boolean) = if (ok) done() else ToolOutcome.reason(ResultStatus.ERROR, ACTION_FAILED)
@@ -272,6 +303,12 @@ class ScreenTools(
         }
         const val HIDDEN = "[hidden]"
 
+        /** An editable field's whole text that reads as a one-time code typed or autofilled into it. */
+        private val CODE_ENTRY = Regex("\\d{4,8}")
+
+        /** The tools that act on the screen: refused while a system window (a SystemUI dialog) is active. */
+        val ACTING = setOf(OPEN_APP, TAP, SCROLL, TYPE_TEXT)
+
         /** The taxonomy's `screen_off_limits` reasons (shared/guardian/taxonomy.json). */
         const val OFF_LIMITS_SETTINGS = "settings, install and permission screens are off-limits"
         const val OFF_LIMITS_SYSTEM_UI = "notification shade and lock screen are off-limits"
@@ -279,6 +316,7 @@ class ScreenTools(
         /** The screenshot card's last line: redaction cannot reach pixels. */
         const val SCREENSHOT_WARNING = "Nothing in a screenshot is hidden. Check the screen before you approve."
 
+        const val SYSTEM_WINDOW = "a system window is in front"
         const val ACCESSIBILITY_OFF = "accessibility is off"
         const val FOREGROUND_UNKNOWN = "the app in front is unknown"
         const val SENSITIVE_FOREGROUND = "a banking, wallet, password or authenticator app is in front"

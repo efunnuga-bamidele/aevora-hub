@@ -20,28 +20,30 @@ data class ToolOutcome(val status: ResultStatus, val body: JsonElement) {
 /**
  * `list_notifications` (READ_DEVICE): the active notifications, minus every notification from a
  * sensitive app (taxonomy heuristic or the owner's picklist, both through [Guardian.isSensitiveApp]),
- * with secret-looking titles and texts replaced by "[hidden]" and texts cut to [TEXT_CHARS].
+ * with a secret-looking title or text replaced by "[hidden]", and both when only the two read
+ * together look secret; texts are checked whole, before they are cut to [TEXT_CHARS], so a cut
+ * cannot split a card number past the check.
  */
 class NotificationsTool(private val guardian: Guardian, private val source: NotificationSource) {
     fun run(): ToolOutcome {
         if (!source.accessGranted()) return ToolOutcome.reason(ResultStatus.ERROR, ACCESS_OFF)
         val shown = source.active().filter { !guardian.isSensitiveApp(it.packageName, it.appLabel) }.map {
+            val title = guardian.looksSecret(it.title)
+            val text = guardian.looksSecret(it.text)
+            val together = !title && !text && guardian.looksSecretJoined(it.title, it.text) // "Verification code" over "482913"
             JsonObject(
                 mapOf(
                     "package" to JsonPrimitive(it.packageName),
                     "app" to JsonPrimitive(it.appLabel),
                     "posted_at" to JsonPrimitive(it.postedAt),
-                    "title" to JsonPrimitive(redact(it.title)),
-                    "text" to JsonPrimitive(redact(it.text).take(TEXT_CHARS)),
+                    "title" to JsonPrimitive(if (title || together) HIDDEN else it.title),
+                    "text" to JsonPrimitive(if (text || together) HIDDEN else it.text.take(TEXT_CHARS)),
                     "key" to JsonPrimitive(it.key),
                 ),
             )
         }
         return ToolOutcome(ResultStatus.DONE, JsonObject(mapOf("notifications" to JsonArray(shown))))
     }
-
-    /** Checked on the whole text, before it is cut, so a cut cannot split a card number past the check. */
-    private fun redact(text: String) = if (guardian.looksSecret(text)) HIDDEN else text
 
     companion object {
         const val TOOL = "list_notifications"

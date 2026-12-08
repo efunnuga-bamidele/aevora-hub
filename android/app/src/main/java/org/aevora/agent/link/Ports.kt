@@ -146,6 +146,12 @@ interface ScreenPort : ForegroundTracker {
      * approved action reads or lands on the app underneath, not on the card.
      */
     fun settle()
+    /**
+     * True while the active or focused window is a system window (AccessibilityWindowInfo.TYPE_SYSTEM:
+     * a SystemUI dialog such as the screen-capture consent or a USB prompt, or the shade). True as
+     * well when the windows cannot be read, so acting fails safe.
+     */
+    fun systemWindowActive(): Boolean
     /** The active window's tree, or null. */
     fun root(): ScreenNode?
     fun tap(x: Int, y: Int): Boolean

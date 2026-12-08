@@ -56,6 +56,17 @@ class GuardianParityTest {
     }
 
     @Test
+    fun secretTextInPartsMatchesPython() {
+        val cases = cases("secret_joined")
+        assertTrue(cases.any { it.getValue("secret").jsonPrimitive.boolean })
+        val mismatches = cases.filter {
+            val parts = it.getValue("parts").jsonArray.map { p -> p.jsonPrimitive.content }
+            guardian.looksSecretJoined(*parts.toTypedArray()) != it.getValue("secret").jsonPrimitive.boolean
+        }
+        assertEquals(emptyList<JsonObject>(), mismatches)
+    }
+
+    @Test
     fun screenOffLimitsMatchPython() {
         val cases = cases("screen_off_limits")
         assertTrue(cases.any { it.getValue("reason") !is JsonNull })

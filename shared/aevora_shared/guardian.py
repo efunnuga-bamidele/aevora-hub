@@ -79,6 +79,11 @@ def looks_secret(text):
                 or any(p.search(text) for p in OTP_PATTERNS))
 
 
+def looks_secret_joined(*parts):
+    """looks_secret over text shown in parts (a title and its text, a label and its value), joined by newlines."""
+    return looks_secret("\n".join(p for p in parts if p))
+
+
 def _strings(value):
     if isinstance(value, str):
         yield value

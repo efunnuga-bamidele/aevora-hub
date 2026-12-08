@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
@@ -58,6 +59,22 @@ class AgentAccessibilityService : AccessibilityService() {
 
     /** The active window's package, falling back to the last window change seen. */
     internal fun foreground(): String = rootInActiveWindow?.packageName?.toString() ?: tracked
+
+    /**
+     * True while the active or focused window, or the active window's tree, is a system window
+     * (TYPE_SYSTEM: SystemUI dialogs such as the screen-capture consent or a USB prompt). The
+     * window list needs flagRetrieveInteractiveWindows; when it cannot be read this says true.
+     */
+    internal fun systemWindowActive(): Boolean {
+        val all = try {
+            windows
+        } catch (e: RuntimeException) {
+            return true
+        }
+        if (all.isEmpty()) return true
+        if (all.any { (it.isActive || it.isFocused) && it.type == AccessibilityWindowInfo.TYPE_SYSTEM }) return true
+        return rootInActiveWindow?.window?.type == AccessibilityWindowInfo.TYPE_SYSTEM
+    }
 
     /** Runs one gesture and waits (bounded) for it to complete. */
     internal fun gesture(path: Path, durationMs: Long): Boolean {
@@ -166,6 +183,7 @@ class AndroidScreenPort(private val context: Context) : ScreenPort {
 
     override fun enabled() = service != null
     override fun foreground() = service?.foreground().orEmpty()
+    override fun systemWindowActive() = service?.systemWindowActive() ?: true
 
     override fun settle() {
         val until = System.currentTimeMillis() + SETTLE_MS

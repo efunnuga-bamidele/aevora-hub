@@ -133,10 +133,15 @@ OTP_TEXTS = [
     "G-482913 is your Google verification code.", "482913 is your WhatsApp code",
     "Your code: 482913", "Your Monzo login code is 482913", "PIN 4821", "code is 482913",
     "OTP 123-456", "Use 2FA token 1234 5678",
+    # across a line break, Portuguese, sign-in wording, spaced digits
+    "Verification code\n482913", "Code\n482913", "O seu código é 482913", "codigo 482913",
+    "Sua senha: 4821", "Use 482913 to sign in", "Use 4821 to log in", "Your login code\n\n4821",
+    "one time password 482913", "Your code is 4 8 2 9 1 3",
 ]
 NOT_OTP_TEXTS = [
     "Meeting at 1430", "£25.00", "+44 7700 900123", "Call 0800 123 4567 to verify",
     "Your code expires on 2026-12-08", "verify payment of £1250.00", "Postcode NE31 1AB",
+    "Log in at 14:30", "Sign in by 2026-12-08", "Code 4 8 2", "1 2 3 4 5 6 7 8 9 0 code",
 ]
 
 
@@ -150,6 +155,18 @@ def test_times_prices_dates_and_phone_numbers_are_not_codes(text):
     assert not g.looks_secret(text)
 
 
+@pytest.mark.parametrize("parts", [("Verification code", "482913"), ("482913", "is your WhatsApp code"),
+                                   ("O seu código", "482913"), ("Card", "4111 1111 1111 1111")])
+def test_text_shown_in_parts_is_checked_joined(parts):
+    assert not any(g.looks_secret(p) for p in parts if p != "4111 1111 1111 1111")
+    assert g.looks_secret_joined(*parts)
+
+
+@pytest.mark.parametrize("parts", [("Chat", "Meeting at 1430"), ("Code", ""), ("", "£25.00"), ()])
+def test_ordinary_parts_joined_are_not_secret(parts):
+    assert not g.looks_secret_joined(*parts)
+
+
 def test_otp_patterns_are_hub_origin_and_echo_patterns_unchanged():
     assert g.TAXONOMY["secret_text"]["otp_patterns"]["origin"] == "hub"
     assert not g.SECRET_WORD.search("482913 is your WhatsApp code")  # ECHO's, as ported
@@ -161,6 +178,8 @@ SETTINGS_FAMILY = [
     "com.google.android.permissioncontroller", "com.android.permissioncontroller",
     "com.google.android.gms", "com.miui.securitycenter",
     "com.sec.android.app.samsungapps", "com.xiaomi.mipicks",  # Galaxy Store, Xiaomi GetApps
+    "com.android.vpndialogs", "com.android.certinstaller", "com.lbe.security.miui",  # VPN, certificates, MIUI permissions
+    "com.xiaomi.market", "com.android.settings.intelligence",  # Xiaomi store, Settings search
 ]
 
 
@@ -170,6 +189,14 @@ def test_settings_install_and_permission_screens_refuse_acting_tools(package):
         assert g.screen_off_limits(tool, package) == "settings, install and permission screens are off-limits"
     for tool in ("read_screen", "back", "home"):
         assert g.screen_off_limits(tool, package) is None
+
+
+def test_systemui_refuses_acting_tools():
+    # the screen-capture consent and the USB dialogs are SystemUI windows
+    for tool in ("open_app", "tap", "scroll", "type_text"):
+        assert g.screen_off_limits(tool, "com.android.systemui") == "settings, install and permission screens are off-limits"
+    for tool in ("back", "home"):
+        assert g.screen_off_limits(tool, "com.android.systemui") is None
 
 
 @pytest.mark.parametrize("package", ["com.android.systemui", "com.android.keyguard"])

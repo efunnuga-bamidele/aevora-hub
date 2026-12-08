@@ -277,4 +277,84 @@ class ScreenToolsTest {
         assertEquals(listOf("scroll up", "back", "home"), screen.acts)
         assertEquals(4, screen.settles)
     }
+
+    @Test
+    fun systemUiAndSystemDialogPackagesRefuseActingTools() {
+        // the screen-capture consent and USB prompts (SystemUI), VPN and certificate dialogs, MIUI permissions, Settings search
+        for (front in listOf(
+            "com.android.systemui", "com.android.vpndialogs", "com.android.certinstaller", "com.lbe.security.miui",
+            "com.xiaomi.market", "com.android.settings.intelligence",
+        )) {
+            screen.front = front
+            for (r in everyTool.filter { it.tool in setOf("tap", "scroll", "type_text") }) {
+                assertEquals("$front ${r.tool}", ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.check(r.tool)!!))
+                assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(runNow(r)))
+            }
+            val open = req("open_app", "package" to s(front))
+            assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.aim(open).refused!!))
+        }
+        nothingActed()
+    }
+
+    @Test
+    fun aSystemWindowInFrontRefusesEveryActingTool() {
+        screen.systemWindow = true // e.g. "Start recording or casting?" over an ordinary app
+        for (r in everyTool.filter { it.tool in ScreenTools.ACTING }) {
+            assertEquals(r.tool, ScreenTools.SYSTEM_WINDOW, reason(tools.check(r.tool)!!)) // decision time
+            val outcome = runNow(r) // execution re-check
+            assertEquals(r.tool, ResultStatus.BLOCKED, outcome.status)
+            assertEquals(ScreenTools.SYSTEM_WINDOW, reason(outcome))
+        }
+        assertEquals(setOf("open_app", "tap", "scroll", "type_text"), ScreenTools.ACTING)
+        nothingActed()
+        assertNull(tools.check("read_screen")) // reads and the global keys are not acting on the dialog
+        assertNull(tools.check("back"))
+        screen.systemWindow = false
+        assertNull(tools.check("tap"))
+    }
+
+    @Test
+    fun aSystemWindowThatComesUpAfterApprovalStopsTheAction() {
+        val r = req("tap", "node_id" to n(4))
+        val target = tools.aim(r).target
+        screen.onSettle = { screen.systemWindow = true } // the consent dialog came up as the card closed
+        val outcome = tools.run(r, screen.front, target)
+        assertEquals(ScreenTools.SYSTEM_WINDOW, reason(outcome))
+        nothingActed()
+    }
+
+    private fun readTexts(vararg nodes: FakeNode): List<String?> {
+        screen.tree = FakeNode(bounds = Bounds(0, 0, 1080, 2400), kids = nodes.toMutableList())
+        val body = runNow(req("read_screen")).body.jsonObject
+        return (body.getValue("nodes") as JsonArray).map { (it.jsonObject["text"] as JsonPrimitive?)?.content }
+    }
+
+    @Test
+    fun aCodeSplitFromItsLabelIsHidden() {
+        assertEquals(listOf("[hidden]", "[hidden]", "Chats"), readTexts(FakeNode("Verification code"), FakeNode("482913"), FakeNode("Chats")))
+        assertEquals(listOf("Inbox", "[hidden]", "[hidden]"), readTexts(FakeNode("Inbox"), FakeNode("482913"), FakeNode("is your WhatsApp code")))
+        assertEquals(listOf("[hidden]", "[hidden]"), readTexts(FakeNode("O seu código"), FakeNode(desc = "482913")))
+        // a neighbour secret on its own is hidden by itself and does not hide its label
+        assertEquals(listOf("Card", "[hidden]"), readTexts(FakeNode("Card"), FakeNode("4111 1111 1111 1111")))
+        assertEquals(listOf("Calendar", "Meeting at 1430", "£25.00"), readTexts(FakeNode("Calendar"), FakeNode("Meeting at 1430"), FakeNode("£25.00")))
+    }
+
+    @Test
+    fun aCodeInAnEditableFieldIsHidden() {
+        val texts = readTexts(
+            FakeNode("Enter the code we sent", desc = null), FakeNode("Chats"),
+            FakeNode("482913", editable = true), FakeNode(" 4821 ", editable = true),
+            FakeNode("123456789", editable = true), FakeNode("1430"), FakeNode("Hi 4821", editable = true),
+        )
+        assertEquals(listOf("Enter the code we sent", "Chats", "[hidden]", "[hidden]", "123456789", "1430", "Hi 4821"), texts)
+    }
+
+    @Test
+    fun theLastListedNodeIsCheckedWithTheOneAfterTheCap() {
+        val filler = (0 until ScreenTools.MAX_NODES - 1).map { FakeNode("Item $it") }
+        screen.tree = FakeNode(kids = (filler + FakeNode("482913") + FakeNode("is your code")).toMutableList())
+        val nodes = (runNow(req("read_screen")).body.jsonObject.getValue("nodes") as JsonArray).map { it.jsonObject }
+        assertEquals(ScreenTools.MAX_NODES, nodes.size)
+        assertEquals("[hidden]", nodes.last().str("text"))
+    }
 }
