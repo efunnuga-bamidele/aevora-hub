@@ -1,6 +1,6 @@
 # Aevora Hub: project state
 
-Last updated: 8 Dec 2026. Read this first in any new session.
+Last updated: 8 Dec 2026 (end of Phase 2). Read this first in any new session.
 
 ## Decisions (Gate 1, 8 Dec 2026)
 
@@ -18,8 +18,8 @@ Last updated: 8 Dec 2026. Read this first in any new session.
 | Phase | State |
 |---|---|
 | 1 Design | Done: `docs/DESIGN.md` |
-| 2 Android Agent | In progress: slice (a) shared protocol + fake Hub, then app shell, pairing, link, status, notifications |
-| 3 Hub | Not started |
+| 2 Android Agent | Done 8 Dec 2026: protocol, Guardian parity, pairing, link, approval cards, notifications, screen tools, files, screenshot, release workflow; security review + re-review, three fix rounds (PRs #2–#8). Low leftovers tracked in an issue |
+| 3 Hub | Approved by Dele 8 Dec 2026 to start after the Phase 2 review; includes moving the Hub between tablet, phone, laptop or cloud (export/import, fixed `aevora-hub` tailnet name) |
 | 4 Tests + setup guide | Not started |
 
 ## Build environment note
@@ -27,3 +27,8 @@ Last updated: 8 Dec 2026. Read this first in any new session.
 The cloud build session cannot reach Google Maven, Maven Central, the Gradle plugin portal or the
 Android SDK download site, so Android code is compiled and tested in GitHub Actions (`android.yml`).
 Python parts (`shared/`, `tools/fakehub/`, `hub/`) are tested locally with pytest.
+
+## Device notes
+
+- Galaxy Tab S9 FE: test build installed 8 Dec; Keystore gives a hardware Ed25519 key.
+- Not yet tried on a device: accessibility actions, approval card UI, system-window refusal on One UI / HyperOS.
