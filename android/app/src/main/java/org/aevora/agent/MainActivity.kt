@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -43,14 +44,15 @@ import org.aevora.agent.link.HubPairing
 import org.aevora.agent.link.OkHttpSockets
 import org.aevora.agent.link.PairingClient
 import org.aevora.agent.link.PairingException
+import org.aevora.agent.link.PairingInput
 import org.aevora.agent.service.AgentAccessibilityService
 import org.aevora.agent.service.AgentControl
 import org.aevora.agent.service.NotificationService
 import org.aevora.agent.ui.PicklistScreen
 
 /**
- * Pairing, the on/off switch, notification and accessibility access, and the banking-apps picklist (shown after
- * pairing until the owner has been through it once, and from the button below).
+ * Pairing, the on/off switch, notification and accessibility access, the Aevora Share folder, and the banking-apps
+ * picklist (shown after pairing until the owner has been through it once, and from the button below).
  */
 class MainActivity : ComponentActivity() {
     /** Bumped on every resume, so the screen re-reads settings the owner may have changed. */
@@ -109,6 +111,7 @@ class MainActivity : ComponentActivity() {
         var editPicklist by remember { mutableStateOf(false) }
         var notificationAccess by remember { mutableStateOf(true) }
         var accessibility by remember { mutableStateOf(true) }
+        var shareLabel by remember { mutableStateOf<String?>(null) }
         val linkState by app.linkState.collectAsState()
 
         suspend fun refresh() {
@@ -121,6 +124,16 @@ class MainActivity : ComponentActivity() {
             picklistSeen = withContext(Dispatchers.IO) { app.store.picklistSeen }
             notificationAccess = NotificationService.accessGranted(this@MainActivity)
             accessibility = AgentAccessibilityService.turnedOn(this@MainActivity)
+            shareLabel = withContext(Dispatchers.IO) { app.shareFolder.label() }
+        }
+
+        val chooseShare = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            if (tree != null) {
+                scope.launch {
+                    withContext(Dispatchers.IO) { app.shareFolder.choose(tree) }
+                    refresh()
+                }
+            }
         }
 
         val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -134,7 +147,7 @@ class MainActivity : ComponentActivity() {
             scope.launch {
                 message = withContext(Dispatchers.IO) {
                     try {
-                        val payload = app.pairing.parsePayload(text)
+                        val payload = app.pairing.checkInput(text).payload ?: return@withContext PairingInput.NOT_A_PAIRING_CODE
                         PairingClient(app.pairing, OkHttpSockets(), app.store)
                             .pair(payload, app.deviceKey.signer, Build.MODEL, deviceKind())
                         if (AgentControl.start(this@MainActivity)) "Paired." else "Paired. The agent is off: turn it on below."
@@ -157,6 +170,11 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(resumes) { refresh() }
 
+        // Pair is enabled only for text that parses as a pairing code; checked off the main thread.
+        val input by produceState(PairingInput(null, null), pasted) {
+            value = withContext(Dispatchers.IO) { app.pairing.checkInput(pasted) }
+        }
+
         if (paired != null && (!picklistSeen || editPicklist)) {
             PicklistScreen(app) {
                 editPicklist = false
@@ -171,9 +189,11 @@ class MainActivity : ComponentActivity() {
             val p = paired
             if (p == null) {
                 Text("Not paired. Scan the pairing QR on the Hub, or paste its pairing code.")
+                val problem = input.message
                 OutlinedTextField(
                     value = pasted, onValueChange = { pasted = it }, label = { Text("Pairing code (JSON)") },
-                    modifier = Modifier.fillMaxWidth(), minLines = 3,
+                    modifier = Modifier.fillMaxWidth(), minLines = 3, isError = problem != null,
+                    supportingText = if (problem != null) { { Text(problem) } } else null,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(enabled = !busy, onClick = {
@@ -182,7 +202,7 @@ class MainActivity : ComponentActivity() {
                                 .setPrompt("Scan the Hub's pairing QR").setBeepEnabled(false).setOrientationLocked(false),
                         )
                     }) { Text("Scan QR") }
-                    OutlinedButton(enabled = !busy && pasted.isNotBlank(), onClick = { pair(pasted) }) { Text("Pair") }
+                    OutlinedButton(enabled = !busy && input.canPair, onClick = { pair(pasted) }) { Text("Pair") }
                 }
             } else {
                 Text("Paired as ${p.deviceId}")
@@ -227,6 +247,14 @@ class MainActivity : ComponentActivity() {
                         "If Android says the setting is restricted: App info > menu (three dots) > Allow restricted settings, then try again.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                }
+                val share = shareLabel
+                Text(
+                    if (share == null) "No Aevora Share folder yet, so the Hub cannot list, copy, put or delete files."
+                    else "Aevora Share folder: $share. The Hub reaches files in this folder only.",
+                )
+                OutlinedButton(onClick = { chooseShare.launch(null) }) {
+                    Text(if (share == null) "Choose Aevora Share folder" else "Change Aevora Share folder")
                 }
                 OutlinedButton(onClick = { editPicklist = true }) { Text("Banking and payment apps") }
             }

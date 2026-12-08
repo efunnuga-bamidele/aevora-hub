@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow SemVer once the first relea
 
 ## Unreleased
 
+- feat(android): Aevora Share folder tools `list_files`, `get_file`, `put_file`, `delete_file` over a folder the owner picks with the Storage Access Framework (persisted grant, no broad storage permission); paths stay inside the folder (absolute, `..` and percent-encoded `..` refused); 5 MB limit, base64; `put_file` replaces a file only with `overwrite=true`, shown on the card; `delete_file` deletes files only and always asks.
+- feat(android): `screenshot` through the accessibility service, PNG at most 1280 px on the long side; refused while a sensitive app or the agent is in front, re-checked right before and after the capture; card "Take a screenshot of <app>".
+- feat(android): the pairing box enables Pair only for a pairing code, and says "That isn't a pairing code. Scan the QR shown on your Hub." for anything else.
+- ci: signed release APK and GitHub release from `release/vX.Y.Z` branches (`release.yml`, `docs/RELEASE.md`); signing only from GitHub secrets.
 - feat(android): on-device approval cards for Guardian `ask_first` (heads-up "Approvals" notification, optional full-screen intent; Approve only when unlocked; single-use Keystore-HMAC grants bound to request id, tool and exact args; 120 s no-answer deny; one card at a time, 5 queued, then "busy"; generic audit log).
 - feat(android): `list_notifications` through a NotificationListenerService, hiding sensitive apps and redacting secret-looking text.
 - feat(android): banking and payment apps picklist (launcher apps only), joined with the taxonomy heuristic wherever Guardian checks for sensitive apps.

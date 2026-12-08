@@ -62,6 +62,11 @@ class AgentStore(private val kv: KeyValueStore) {
         @Synchronized get() = kv.getBoolean(PICKLIST_SEEN) ?: false
         @Synchronized set(value) = kv.putBoolean(PICKLIST_SEEN, value)
 
+    /** The Aevora Share folder's tree URI (Storage Access Framework), or null. Kept across unpairing. */
+    var shareTree: String?
+        @Synchronized get() = kv.getString(SHARE_TREE)
+        @Synchronized set(value) = if (value == null) kv.remove(listOf(SHARE_TREE)) else kv.putString(SHARE_TREE, value)
+
     /** The next Heartbeat seq, persisted before it is used so a restart never repeats one. */
     @Synchronized
     fun nextSeq(): Long {
@@ -79,5 +84,6 @@ class AgentStore(private val kv: KeyValueStore) {
         const val SEQ = "heartbeat_seq"
         const val PICKLIST = "sensitive_app_picklist"
         const val PICKLIST_SEEN = "sensitive_app_picklist_seen"
+        const val SHARE_TREE = "share_tree_uri"
     }
 }

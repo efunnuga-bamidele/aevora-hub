@@ -46,7 +46,7 @@ class FakeHubE2ETest {
         val link = HubLink(
             store, signer, KeyPath.WRAPPED, guardian, sockets, scheduler, Clock.SYSTEM,
             FakeStatus(), "0.1.0-e2e", approvals, NotificationsTool(guardian, FakeNotifications()),
-            ScreenTools(guardian, FakeScreen(on = false), FakeLauncher(), "org.aevora.agent"),
+            ScreenTools(guardian, FakeScreen(on = false), FakeLauncher(), "org.aevora.agent"), FilesTool(MemoryShare()),
             log = { println("link: $it") },
         )
         try {

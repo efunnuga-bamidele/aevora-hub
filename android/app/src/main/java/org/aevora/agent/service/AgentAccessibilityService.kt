@@ -6,18 +6,24 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import org.aevora.agent.link.AppLauncher
 import org.aevora.agent.link.Bounds
+import org.aevora.agent.link.Capture
 import org.aevora.agent.link.ScreenNode
 import org.aevora.agent.link.ScreenPort
+import org.aevora.agent.link.ScreenTools
 import org.aevora.agent.link.ScrollDirection
 
 /**
@@ -73,8 +79,53 @@ class AgentAccessibilityService : AccessibilityService() {
         return sent && done.await(GESTURE_WAIT_MS, TimeUnit.MILLISECONDS) && ok
     }
 
+    /**
+     * Takes a screenshot of the default display (API 30+), waits (bounded) for it, and returns it
+     * as PNG scaled to at most [maxSide] px on its long side. Android's refusals, a window that
+     * does not allow screenshots among them, come back as [Capture.Failed].
+     */
+    internal fun screenshot(maxSide: Int): Capture {
+        val done = CountDownLatch(1)
+        var shot: AccessibilityService.ScreenshotResult? = null
+        var code = 0
+        takeScreenshot(
+            Display.DEFAULT_DISPLAY, Executor { it.run() },
+            object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                    shot = result
+                    done.countDown()
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    code = errorCode
+                    done.countDown()
+                }
+            },
+        )
+        if (!done.await(SCREENSHOT_WAIT_MS, TimeUnit.MILLISECONDS)) return Capture.Failed("Android did not take the screenshot in time")
+        val result = shot ?: return Capture.Failed(failure(code))
+        return result.hardwareBuffer.use { buffer ->
+            val hardware = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) ?: return Capture.Failed("the screenshot could not be read")
+            val full = hardware.copy(Bitmap.Config.ARGB_8888, false)
+            hardware.recycle()
+            val (w, h) = ScreenTools.scaledSize(full.width, full.height, maxSide)
+            val scaled = if (w == full.width && h == full.height) full else Bitmap.createScaledBitmap(full, w, h, true).also { full.recycle() }
+            val png = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            scaled.recycle()
+            Capture.Png(png, w, h)
+        }
+    }
+
+    private fun failure(code: Int): String = when (code) {
+        AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "the app in front does not allow screenshots"
+        AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "too soon after the last screenshot; try again in a second"
+        AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "the accessibility service may not take screenshots; turn it off and on again"
+        else -> "the screenshot failed (Android error $code)"
+    }
+
     companion object {
         private const val GESTURE_WAIT_MS = 3_000L
+        private const val SCREENSHOT_WAIT_MS = 5_000L
 
         @Volatile
         var connected: AgentAccessibilityService? = null
@@ -142,6 +193,7 @@ class AndroidScreenPort(private val context: Context) : ScreenPort {
 
     override fun back() = service?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
     override fun home() = service?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
+    override fun capture(maxSide: Int): Capture = service?.screenshot(maxSide) ?: Capture.Failed(ScreenTools.ACCESSIBILITY_OFF)
 
     private companion object {
         /** How long an approved action waits for the agent's own card to leave the screen. */

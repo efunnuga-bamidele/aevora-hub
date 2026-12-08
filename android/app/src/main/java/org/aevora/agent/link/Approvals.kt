@@ -47,20 +47,21 @@ class Approvals(
     fun current(): ApprovalCard? = active?.card
 
     /**
-     * Shows or queues a card for [req], with [detail] as an extra line; false when the queue is
-     * full (the caller answers "busy").
+     * Shows or queues a card for [req], with [detail] as an extra line and [action] as its title
+     * (null: the tool's own); false when the queue is full (the caller answers "busy").
      */
     fun submit(
         req: ActionRequest,
         run: (ActionRequest) -> ToolOutcome,
         detail: String? = null,
+        action: String? = null,
         reply: (ToolOutcome) -> Unit,
     ): Boolean {
         synchronized(this) {
             if (active != null && queue.size >= MAX_QUEUED) return false
             val now = clock.now()
             val deadline = minOf(req.expiresAt, now + MAX_WAIT_S)
-            val pending = Pending(req, ApprovalCard.of(req, guardian, deadline, detail), run, reply)
+            val pending = Pending(req, ApprovalCard.of(req, guardian, deadline, detail, action), run, reply)
             pending.timer = scheduler.schedule(maxOf(0L, deadline - now) * 1000) { timeout(pending) }
             if (active == null) active = pending else queue.addLast(pending)
         }

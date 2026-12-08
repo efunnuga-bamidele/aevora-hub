@@ -7,6 +7,7 @@ import org.aevora.agent.device.AndroidDeviceLock
 import org.aevora.agent.device.DataStoreKv
 import org.aevora.agent.device.DeviceKey
 import org.aevora.agent.device.DeviceKeys
+import org.aevora.agent.device.SafShareFolder
 import org.aevora.agent.device.KeystoreGrantKey
 import org.aevora.agent.device.agentPrefs
 import org.aevora.agent.guardian.FileAuditLog
@@ -16,6 +17,7 @@ import org.aevora.agent.link.AgentStore
 import org.aevora.agent.link.Approvals
 import org.aevora.agent.link.Clock
 import org.aevora.agent.link.ExecutorScheduler
+import org.aevora.agent.link.FilesTool
 import org.aevora.agent.link.LinkState
 import org.aevora.agent.link.NotificationsTool
 import org.aevora.agent.link.Pairing
@@ -43,6 +45,8 @@ class AgentApplication : Application() {
     val approvalNotifier: ApprovalNotifier by lazy { ApprovalNotifier(this) { approvals.current() } }
     val notifications by lazy { NotificationsTool(guardian, AndroidNotificationSource(this)) }
     val screen by lazy { ScreenTools(guardian, AndroidScreenPort(this), AndroidAppLauncher(this), packageName) }
+    val shareFolder by lazy { SafShareFolder(this, store) }
+    val files by lazy { FilesTool(shareFolder) }
     val audit by lazy { FileAuditLog(File(filesDir, "audit.log")) }
 
     /** The running link's state, for the screen and the tile. */

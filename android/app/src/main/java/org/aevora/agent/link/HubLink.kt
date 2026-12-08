@@ -45,8 +45,9 @@ class ExecutorScheduler(
  * The paired device's link to its Hub: one WebSocket, reconnected with [Backoff]; a signed
  * Heartbeat on connect and every [HEARTBEAT_MS]; each ActionRequest checked (Hub signature, this
  * device, ReplayGuard, Guardian) and answered with a device-signed ActionResult. Runs
- * `device_status`, `list_notifications` and the accessibility tools ([ScreenTools], whose app in
- * front is Guardian's foregroundApp); Guardian's `ask_first` goes to an on-device card
+ * `device_status`, `list_notifications`, the accessibility tools ([ScreenTools], whose app in
+ * front is Guardian's foregroundApp) and the Aevora Share folder tools ([FilesTool]); `delete_file`
+ * always gets a card, whatever the preset. Guardian's `ask_first` goes to an on-device card
  * ([Approvals]) and is answered when the card is. `list_notifications` and the accessibility
  * tools answer "pick your banking apps first" until the owner has seen the banking-apps picklist. Every request that reaches Guardian gets one
  * generic [audit] row. The kill switch ([kill]) closes everything, voids cards and grants, and
@@ -68,6 +69,7 @@ class HubLink(
     private val approvals: Approvals,
     private val notifications: NotificationsTool,
     private val screen: ScreenTools,
+    private val files: FilesTool,
     private val audit: AuditLog = AuditLog {},
     private val backoff: Backoff = Backoff(),
     private val log: (String) -> Unit = {},
@@ -239,22 +241,39 @@ class HubLink(
             ?: return result(req, ResultStatus.BLOCKED, reason("unknown tool"))
         if (category != req.category) return result(req, ResultStatus.BLOCKED, reason("category does not match the tool"))
         val foreground = screen.foreground()
-        val decision = guardian.decide(category, preset(), foreground, req.args, req.tool)
+        val decided = guardian.decide(category, preset(), foreground, floorArgs(req), req.tool)
+        val decision = if (decided == Decision.ALLOW && req.tool in ALWAYS_ASK) Decision.ASK_FIRST else decided
         if (decision == Decision.BLOCK) return finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "blocked by the device guardian"))
         if (req.tool !in RUNNABLE) return finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet"))
         gate(req)?.let { return finish(req, decision, it) }
         val onScreen = req.tool in ScreenTools.TOOLS
+        val onShare = req.tool in FilesTool.TOOLS
         val aim = if (onScreen) screen.aim(req) else ScreenTools.Aim(null, null)
         aim.refused?.let { return finish(req, decision, it) }
+        if (onShare) files.check(req)?.let { return finish(req, decision, it) }
         // The action runs only while the app decided on here is still in front, aimed as the card showed.
-        val run = { r: ActionRequest -> gate(r) ?: if (onScreen) screen.run(r, foreground, aim.target) else runTool(r) }
-        val detail = if (onScreen) screen.cardDetail(foreground, aim.target) else null
+        val run = { r: ActionRequest ->
+            gate(r) ?: when {
+                onScreen -> screen.run(r, foreground, aim.target)
+                onShare -> files.run(r) // checks the folder, path and file again
+                else -> runTool(r)
+            }
+        }
+        val detail = if (onScreen) screen.cardDetail(foreground, aim.target) else if (onShare) files.cardDetail(req) else null
+        val action = if (onScreen) screen.cardAction(req.tool, foreground) else null
         return when {
             decision == Decision.ALLOW -> finish(req, decision, run(req))
-            approvals.submit(req, run, detail) { outcome -> replyLater(req, outcome) } -> null
+            approvals.submit(req, run, detail, action) { outcome -> replyLater(req, outcome) } -> null
             else -> finish(req, decision, ToolOutcome.reason(ResultStatus.DENIED, Approvals.BUSY))
         }
     }
+
+    /**
+     * The args Guardian's secret-text floor reads: all of them, except `put_file`'s file bytes,
+     * which are base64 and not text (long base64 often looks like an IBAN). Its path is still read.
+     */
+    private fun floorArgs(req: ActionRequest): JsonObject =
+        if (req.tool == FilesTool.PUT_FILE) JsonObject(req.args - "base64") else req.args
 
     /** Refusals that come before any card: the picklist not yet seen, accessibility off, a sensitive app in front. */
     private fun gate(req: ActionRequest): ToolOutcome? {
@@ -303,7 +322,10 @@ class HubLink(
         const val DEVICE_STATUS = "device_status"
 
         /** The tools this version can run; any other tool is refused before a card is shown. */
-        val RUNNABLE = setOf(DEVICE_STATUS, NotificationsTool.TOOL) + ScreenTools.TOOLS
+        val RUNNABLE = setOf(DEVICE_STATUS, NotificationsTool.TOOL) + ScreenTools.TOOLS + FilesTool.TOOLS
+
+        /** Tools that get a card even where the preset would allow them. */
+        val ALWAYS_ASK = setOf(FilesTool.DELETE_FILE)
 
         /** Tools that read or act on what the owner sees: refused until the banking-apps picklist was seen. */
         val PICKLIST_FIRST = setOf(NotificationsTool.TOOL) + ScreenTools.TOOLS
