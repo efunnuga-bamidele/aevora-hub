@@ -42,7 +42,10 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.aevora.agent.AgentApplication
 import org.aevora.agent.guardian.ApprovalCard
@@ -67,6 +70,10 @@ import org.aevora.agent.link.Clock
  * after any card's details appear and approves only the card that was shown when the finger went
  * down. The Full control grant card ([FullControlBody]) uses the same lock checks, Approve button
  * and gate; only its body differs.
+ *
+ * Once its card is answered, expired, cancelled or killed the card leaves for good, with its own
+ * task ([close]), whether or not it is on screen, so no Aevora window stays behind; a notice left
+ * unread when the owner moves away goes too.
  */
 class ApprovalActivity : ComponentActivity() {
     private val app get() = application as AgentApplication
@@ -79,6 +86,8 @@ class ApprovalActivity : ComponentActivity() {
     private val gate = ApproveGate { SystemClock.uptimeMillis() }
     /** One thread, in order: daily-limit writes, then approvals. */
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    /** Runs while the activity exists, on screen or not (Compose stops recomposing once it is stopped). */
+    private val scope = MainScope()
 
     private val screenEvents = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -118,11 +127,17 @@ class ApprovalActivity : ComponentActivity() {
                     when {
                         shown != null -> CardScreen(shown)
                         shownNotice != null -> NoticeScreen(shownNotice)
-                        else -> LaunchedEffect(Unit) { finish() }
+                        else -> LaunchedEffect(Unit) { close() }
                     }
                 }
             }
         }
+        scope.launch { app.approvalNotifier.card.collect { if (it == null && notice == null) close() } }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (app.approvalNotifier.card.value == null) close() // a notice the owner moved away from
     }
 
     override fun onResume() {
@@ -131,9 +146,15 @@ class ApprovalActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         worker.shutdown() // queued work still runs
         unregisterReceiver(screenEvents)
         super.onDestroy()
+    }
+
+    /** Finishes and removes the card's own task (taskAffinity ""), so nothing of it lingers. */
+    private fun close() {
+        if (!isFinishing) finishAndRemoveTask()
     }
 
     private fun refreshLock() {
@@ -327,7 +348,7 @@ class ApprovalActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(text, style = MaterialTheme.typography.titleMedium)
-            Button(onClick = { finish() }) { Text("Close") }
+            Button(onClick = { close() }) { Text("Close") }
         }
     }
 
