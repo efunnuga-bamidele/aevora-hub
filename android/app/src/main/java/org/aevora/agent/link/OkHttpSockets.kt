@@ -18,6 +18,16 @@ class OkHttpSockets(
     private class Socket(val ws: WebSocket) : LinkSocket {
         override fun send(text: String) = ws.send(text)
 
+        /** Polls OkHttp's count of queued bytes not yet written to the network. */
+        override fun awaitWritten(timeoutMs: Long): Boolean {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            while (ws.queueSize() > 0) {
+                if (System.nanoTime() >= deadline) return false
+                Thread.sleep(10)
+            }
+            return true
+        }
+
         override fun close() {
             ws.close(1000, null)
         }
