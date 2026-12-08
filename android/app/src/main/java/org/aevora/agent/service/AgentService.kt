@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -32,7 +33,7 @@ class AgentService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // startForegroundService() requires startForeground() promptly, even when we then refuse.
-        val shown = notification(app.linkState.value)
+        val shown = build(this, app.linkState.value)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIFICATION_ID, shown, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -64,9 +65,10 @@ class AgentService : Service() {
             app.store, key.signer, key.path, app.guardian, OkHttpSockets(), worker, Clock.SYSTEM,
             AndroidDeviceStatus(this), app.appVersion, app.approvals, app.notifications, app.screen, app.files, app.audit,
             log = { Log.i(TAG, it) },
+            handoff = app.handoff,
             onState = { state ->
                 app.linkState.value = state
-                if (state != LinkState.STOPPED) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state))
+                if (state != LinkState.STOPPED) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(this, state))
             },
         )
     }
@@ -83,25 +85,44 @@ class AgentService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(state: LinkState): Notification {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Agent link", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getBroadcast(
-            this, 0, Intent(this, StopReceiver::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
-        val text = if (state == LinkState.CONNECTED) "Aevora Agent connected" else "Aevora Agent reconnecting"
-        return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(text)
-            .setContentText("Stop turns the agent off until you turn it on in the app.")
-            .setContentIntent(open)
-            .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
-            .build()
-    }
-
     companion object {
+        /**
+         * The persistent notification. While a Full control grant is active it says so, with a
+         * countdown to its end; Stop (the kill switch) ends the grant too.
+         */
+        private fun build(context: Context, state: LinkState): Notification {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Agent link", NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val stop = PendingIntent.getBroadcast(
+                context, 0, Intent(context, StopReceiver::class.java), PendingIntent.FLAG_IMMUTABLE,
+            )
+            val text = if (state == LinkState.CONNECTED) "Aevora Agent connected" else "Aevora Agent reconnecting"
+            val builder = Notification.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle(text)
+                .setContentText("Stop turns the agent off until you turn it on in the app.")
+                .setContentIntent(open)
+                .setOngoing(true)
+                .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            (context.applicationContext as AgentApplication).handoff.activeGrant()?.let { grant ->
+                builder.setContentTitle("$text \u00b7 ChatGPT Full control on")
+                    .setContentText("Full control (daily limit ${grant.dailyLimit}) ends when the timer runs out. Stop ends it now.")
+                    .setWhen(grant.expiresAt * 1000)
+                    .setShowWhen(true)
+                    .setUsesChronometer(true)
+                    .setChronometerCountDown(true)
+            }
+            return builder.build()
+        }
+
+        /** Shows the current grant (or its end) in the persistent notification, if the agent is running. */
+        fun refresh(context: Context) {
+            val app = context.applicationContext as AgentApplication
+            if (app.linkSlot == null) return
+            context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(context, app.linkState.value))
+        }
+
         const val TAG = "AevoraAgent"
         private const val CHANNEL = "agent_link"
         private const val NOTIFICATION_ID = 1

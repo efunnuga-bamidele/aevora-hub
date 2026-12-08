@@ -18,6 +18,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Send to ChatGPT: is the ChatGPT app installed, and does it take shared text. -->
+        <package android:name="com.openai.chatgpt" />
     </queries>
 
     <application
@@ -44,6 +46,14 @@
             android:showWhenLocked="true"
             android:taskAffinity=""
             android:turnScreenOn="true" />
+
+        <!-- Bring back: reads the clipboard once, in front (Android allows nothing else). -->
+        <activity
+            android:name=".ui.BringBackActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="" />
 
         <!-- Holds the WebSocket to the owner's own Hub; no other foreground service type fits. -->
         <service

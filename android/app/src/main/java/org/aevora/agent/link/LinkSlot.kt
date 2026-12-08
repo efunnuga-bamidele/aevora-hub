@@ -19,6 +19,10 @@ class LinkSlot(private val make: () -> HubLink) {
         return next.start()
     }
 
+    /** The link, while open (Bring back sends its reply on it). */
+    @Synchronized
+    fun current(): HubLink? = link
+
     @Synchronized
     fun close() {
         closed = true

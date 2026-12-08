@@ -12,6 +12,7 @@ import org.aevora.agent.core.ActionRequest
 import org.aevora.agent.core.ActionResult
 import org.aevora.agent.core.Envelope
 import org.aevora.agent.core.EnvelopeType
+import org.aevora.agent.core.HandoffReply
 import org.aevora.agent.core.Heartbeat
 import org.aevora.agent.core.ProtocolException
 import org.aevora.agent.core.ReplayException
@@ -78,6 +79,7 @@ class HubLink(
     private val backoff: Backoff = Backoff(),
     private val log: (String) -> Unit = {},
     private val onState: (LinkState) -> Unit = {},
+    private val handoff: ChatGptHandoff? = null,
 ) {
     private val replay = ReplayGuard(clock = clock::now).apply { linkStartedAt = store.linkStartedAt }
     private var running = false
@@ -108,11 +110,29 @@ class HubLink(
         return running
     }
 
-    /** The kill switch: persist kill=true, close the socket and void everything pending. */
+    /** The kill switch: persist kill=true, close the socket, void everything pending and end a Full control grant. */
     @Synchronized
     fun kill() {
         store.kill = true
         stop()
+        handoff?.endGrant()
+    }
+
+    /**
+     * Bring back's Send to Claude: a device-signed HandoffReply on the current connection. False
+     * (nothing sent) while not connected or the kill switch is on.
+     */
+    @Synchronized
+    fun sendHandoffReply(handoffId: String, text: String): Boolean {
+        val pairing = store.pairing ?: return false
+        val open = socket?.takeIf { running && state == LinkState.CONNECTED && !store.kill } ?: return false
+        val reply = HandoffReply(handoffId, pairing.deviceId, text, clock.now())
+        val signed = try {
+            Signing.sign(reply.toJson(), SignedKind.HandoffReply, signer)
+        } catch (e: ProtocolException) {
+            return false
+        }
+        return open.send(Envelope(EnvelopeType.HANDOFF_REPLY, signed).encode())
     }
 
     /** Closes the socket and voids timers, in-flight callbacks, approval cards and grants. */
@@ -252,7 +272,8 @@ class HubLink(
         val decided = guardian.decide(category, preset(), foreground, floorArgs(req), req.tool)
         val decision = if (decided == Decision.ALLOW && alwaysAsk(req)) Decision.ASK_FIRST else decided
         if (decision == Decision.BLOCK) return finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "blocked by the device guardian"))
-        if (req.tool !in RUNNABLE) return finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet"))
+        val onHandoff = handoff != null && req.tool in ChatGptHandoff.TOOLS
+        if (req.tool !in RUNNABLE && !onHandoff) return finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet"))
         gate(req)?.let { return finish(req, decision, it) }
         val halted = { store.kill }
         val onScreen = req.tool in ScreenTools.TOOLS
@@ -260,11 +281,15 @@ class HubLink(
         val aim = if (onScreen) screen.aim(req) else ScreenTools.Aim(null, null)
         aim.refused?.let { return finish(req, decision, it) }
         if (onShare) files.check(req)?.let { return finish(req, decision, it) }
+        if (onHandoff) handoff!!.check(req)?.let { return finish(req, decision, it) }
         // The action runs only while the app decided on here is still in front, aimed as the card
         // showed; every tool checks the kill switch again right before it acts.
         val run = { r: ActionRequest ->
             gate(r) ?: if (onScreen) {
                 screen.run(r, foreground, aim.target, halted)
+            } else if (onHandoff) {
+                // Acts in ChatGPT, not on the app in front: refused only while a sensitive app is in front.
+                screen.checkSensitiveFront(r.category) ?: handoff!!.run(r, pairing.deviceId, signer, halted)
             } else {
                 screen.checkFront(r.category) ?: when {
                     onShare -> files.run(r, halted) // checks the folder, path and file again
@@ -273,7 +298,12 @@ class HubLink(
                 }
             }
         }
-        val detail = if (onScreen) screen.cardDetail(req.tool, foreground, aim.target) else if (onShare) files.cardDetail(req) else null
+        val detail = when {
+            onScreen -> screen.cardDetail(req.tool, foreground, aim.target)
+            onShare -> files.cardDetail(req)
+            onHandoff -> handoff!!.cardDetail(req)
+            else -> null
+        }
         val action = if (onScreen) screen.cardAction(req.tool, foreground) else null
         return when {
             decision == Decision.ALLOW -> finish(req, decision, run(req))
@@ -347,8 +377,8 @@ class HubLink(
         /** The tools this version can run; any other tool is refused before a card is shown. */
         val RUNNABLE = setOf(DEVICE_STATUS, NotificationsTool.TOOL) + ScreenTools.TOOLS + FilesTool.TOOLS
 
-        /** Tools that get a card even where the preset would allow them (and `put_file` with overwrite=true). */
-        val ALWAYS_ASK = setOf(ScreenTools.SCREENSHOT, FilesTool.DELETE_FILE)
+        /** Tools that get a card even where the preset would allow them (and `put_file` with overwrite=true); the hand-off tools always do. */
+        val ALWAYS_ASK = setOf(ScreenTools.SCREENSHOT, FilesTool.DELETE_FILE) + ChatGptHandoff.TOOLS
 
         /** Tools that read or act on what the owner sees: refused until the banking-apps picklist was seen. */
         val PICKLIST_FIRST = setOf(NotificationsTool.TOOL) + ScreenTools.TOOLS

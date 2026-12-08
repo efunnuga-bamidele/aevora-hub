@@ -79,6 +79,18 @@ class ScreenTools(
         }
     }
 
+    /**
+     * The re-check right before the ChatGPT hand-off acts, which works in ChatGPT and not on the app
+     * in front: refused only while a sensitive app is in front, after waiting for the agent's own
+     * card to leave. With accessibility off the app in front is unknown, and the hand-off goes on
+     * as Guardian decided.
+     */
+    fun checkSensitiveFront(category: String): ToolOutcome? {
+        if (!guardian.blocksInSensitiveApp(category) || !port.enabled()) return null
+        port.settle()
+        return if (sensitive(port.foreground())) ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND) else null
+    }
+
     /** The target of `tap` or `type_text` on the screen now; `open_app` is refused here for an off-limits package. */
     fun aim(req: ActionRequest): Aim = when (req.tool) {
         TAP -> aimTap(req.args)
