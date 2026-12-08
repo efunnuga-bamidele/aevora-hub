@@ -1,0 +1,152 @@
+import re
+
+import pytest
+
+from aevora_shared import guardian as g
+
+# Frozen copy of ECHO's guardian.py (TIERS and Preset.decide), so drift in either file fails here
+# even where the ECHO checkout is absent. tools/sync_taxonomy.py checks the live file.
+ECHO_TIERS = {
+    "compute": 0,
+    "read_memory": 1, "open": 1, "draft": 1,
+    "create_event": 2, "write_memory": 2, "run_routine": 2, "web": 2,
+    "tap": 3, "type_text": 3, "send": 3, "post": 3, "share": 3, "call": 3,
+    "change_setting": 4, "install": 4, "location_share": 4, "delete": 4,
+    "purchase": 5,
+}
+PRESET_IDS = ["conversation", "observer", "assistant", "operator", "autopilot"]
+RANK = {"allow": 0, "ask_first": 1, "block": 2}
+
+
+def echo_decide(preset, category):
+    tier = ECHO_TIERS[category]
+    if preset == "conversation":
+        return "allow" if tier == 0 else "block"
+    if preset == "observer":
+        if tier == 0:
+            return "allow"
+        return "ask_first" if category == "read_memory" else "block"
+    if preset == "operator":
+        if tier <= 1 or category in ("tap", "type_text"):
+            return "allow"
+        return "ask_first"
+    if preset == "autopilot":
+        return "allow" if tier <= 2 else "ask_first"
+    return "allow" if tier == 0 else "ask_first"
+
+
+PERMISSIVE = {"id": "permissive", "rule": {"allow_max_tier": 5, "allow": [], "ask": [],
+                                           "otherwise": "allow"}}
+
+
+@pytest.fixture
+def permissive(monkeypatch):
+    """A preset that would allow everything: floors must still hold."""
+    monkeypatch.setitem(g.PRESETS, "permissive", PERMISSIVE)
+    return "permissive"
+
+
+def test_original_categories_and_tiers_match_echo():
+    echo = {c["id"]: c["tier"] for c in g.TAXONOMY["categories"] if c["origin"] == "echo"}
+    assert echo == ECHO_TIERS
+
+
+def test_hub_categories():
+    hub = {c["name"]: c["tier"] for c in g.TAXONOMY["categories"] if c["origin"] == "hub"}
+    assert hub == {"READ_DEVICE": 1, "FILE_WRITE": 2, "AI_HANDOFF": 3}
+
+
+def test_presets_and_default():
+    assert list(g.PRESETS) == PRESET_IDS
+    assert g.DEFAULT_PRESET == "assistant"
+
+
+@pytest.mark.parametrize("preset", PRESET_IDS)
+@pytest.mark.parametrize("category", sorted(ECHO_TIERS))
+def test_preset_rule_matches_echo(preset, category):
+    assert g.preset_decision(category, preset) == echo_decide(preset, category)
+
+
+@pytest.mark.parametrize("preset", PRESET_IDS)
+@pytest.mark.parametrize("category", sorted(ECHO_TIERS))
+def test_floors_only_tighten(preset, category):
+    assert RANK[g.decide(category, preset)] >= RANK[echo_decide(preset, category)]
+
+
+@pytest.mark.parametrize("preset", PRESET_IDS + ["permissive"])
+@pytest.mark.parametrize("category", ["purchase", "change_setting", "install"])
+def test_always_blocked(permissive, preset, category):
+    assert g.decide(category, preset) == "block"
+
+
+@pytest.mark.parametrize("category", ["send", "post", "share", "call"])
+def test_send_floor_forces_ask_first(permissive, category):
+    for preset in ("assistant", "operator", "autopilot", permissive):
+        assert g.decide(category, preset) == "ask_first", preset
+    for preset in ("conversation", "observer"):
+        assert g.decide(category, preset) == "block"
+
+
+def test_ai_handoff_needs_full_control_grant(permissive):
+    for preset in ("assistant", "operator", "autopilot", permissive):
+        assert g.decide("ai_handoff", preset) == "ask_first"
+        assert g.decide("ai_handoff", preset, handoff_grant=True) == "allow"
+    assert g.decide("ai_handoff", "conversation", handoff_grant=True) == "block"
+
+
+@pytest.mark.parametrize("app", [
+    "com.barclays.android.barclaysmobilebanking", "Revolut Pay", "org.keepassxc.KeePassXC",
+    "com.google.android.apps.authenticator2", "kcm_users",
+])
+def test_sensitive_foreground_app_blocks_all_but_compute(permissive, app):
+    assert g.is_sensitive_app(app)
+    for category in ("open", "read_device", "tap", "type_text", "ai_handoff"):
+        assert g.decide(category, permissive, foreground_app=app, handoff_grant=True) == "block"
+    assert g.decide("compute", "assistant", foreground_app=app) == "allow"
+
+
+@pytest.mark.parametrize("app", ["com.spotify.music", "Display settings", "Playlist", ""])
+def test_ordinary_apps_not_sensitive(app):
+    assert not g.is_sensitive_app(app)
+    assert g.decide("open", "operator", foreground_app=app) == "allow"
+
+
+@pytest.mark.parametrize("text", [
+    "card 4111 1111 1111 1111", "GB82 WEST 1234 5698 7654 32", "my pin is 4821",
+    "the one-time code: 993311", "sk-" + "A1b2C3d4" * 3, "token=abc123",
+])
+def test_secret_text_blocks(permissive, text):
+    assert g.looks_secret(text)
+    args = {"to": "Janet", "parts": [{"text": text}]}
+    assert g.decide("type_text", permissive, args=args) == "block"
+    assert g.decide("compute", "assistant", args=args) == "block"
+
+
+@pytest.mark.parametrize("text", ["see you at 5", "card 4111 1111 1111 1112", "pin the tab"])
+def test_ordinary_text_not_secret(text):
+    assert not g.looks_secret(text)
+    assert g.decide("type_text", "operator", args={"text": text}) == "allow"
+
+
+def test_no_disk_category():
+    pattern = re.compile(r"disk|partition|format|mount", re.I)
+    for c in g.TAXONOMY["categories"]:
+        assert not pattern.search(c["name"]) and not pattern.search(c["id"]), c
+
+
+def test_tools_map_to_known_categories():
+    assert g.TOOLS and set(g.TOOLS.values()) <= set(g.CATEGORIES)
+
+
+def test_floor_ids_are_known_categories():
+    floors = g.FLOORS
+    for key in ("always_block", "sensitive_app_block_except", "never_allow",
+                "ask_unless_handoff_grant"):
+        assert set(floors[key]) <= set(g.CATEGORIES), key
+
+
+def test_unknown_category_or_preset_refused():
+    with pytest.raises(ValueError):
+        g.decide("format_disk", "assistant")
+    with pytest.raises(ValueError):
+        g.decide("compute", "yolo")

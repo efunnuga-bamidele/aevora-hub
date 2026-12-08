@@ -1,0 +1,108 @@
+"""Reference Guardian policy, read entirely from shared/guardian/taxonomy.json.
+
+decide() applies the floors first (no preset can lift them), then the preset rule, then the caps
+for messages and the ChatGPT hand-off. Categories, tiers, presets, floors, the sensitive-app list
+and the secret-text patterns all live in the JSON, so the Kotlin Guardian can load the same file.
+"""
+import json
+import re
+from pathlib import Path
+
+TAXONOMY_PATH = Path(__file__).resolve().parents[1] / "guardian" / "taxonomy.json"
+TAXONOMY = json.loads(TAXONOMY_PATH.read_text(encoding="utf-8"))
+
+ALLOW, ASK_FIRST, BLOCK = TAXONOMY["decisions"]
+CATEGORIES = {c["id"]: c for c in TAXONOMY["categories"]}
+PRESETS = {p["id"]: p for p in TAXONOMY["presets"]}
+DEFAULT_PRESET = TAXONOMY["default_preset"]
+FLOORS = TAXONOMY["floors"]
+TOOLS = TAXONOMY["tools"]
+
+
+def _compile(spec):
+    return re.compile(spec["pattern"], re.I if spec["ignore_case"] else 0)
+
+
+_SENSITIVE = TAXONOMY["sensitive_apps"]
+SENSITIVE_APP_IDS = frozenset(_SENSITIVE["ids"])
+SENSITIVE_APP_NAME = _compile(_SENSITIVE["name_pattern"])
+SECURITY_SETTINGS = _compile(_SENSITIVE["security_settings_pattern"])
+
+_SECRET = TAXONOMY["secret_text"]
+CARD_SHAPE = _compile(_SECRET["card_shape"])
+IBAN = _compile(_SECRET["iban"])
+SECRET_WORD = _compile(_SECRET["secret_word"])
+CREDENTIAL = _compile(_SECRET["credential"])
+
+
+def tier(category):
+    return CATEGORIES[category]["tier"]
+
+
+def is_sensitive_app(app_id, name=""):
+    """Banking, wallet, password and authenticator apps (package/app id or display name)."""
+    app_id = (app_id or "").removesuffix(".desktop")
+    return (app_id in SENSITIVE_APP_IDS or bool(SECURITY_SETTINGS.match(app_id))
+            or bool(SENSITIVE_APP_NAME.search(app_id)) or bool(SENSITIVE_APP_NAME.search(name or "")))
+
+
+def _luhn(digits):
+    total = 0
+    for i, d in enumerate(reversed(digits)):
+        n = int(d) * (2 if i % 2 else 1)
+        total += n - 9 if n > 9 else n
+    return total % 10 == 0
+
+
+def looks_secret(text):
+    """Card numbers (Luhn-checked), IBANs, PINs and codes, API keys, private keys."""
+    lo, hi = _SECRET["card_digits"]["min"], _SECRET["card_digits"]["max"]
+    for m in CARD_SHAPE.finditer(text):
+        digits = re.sub(r"\D", "", m.group())
+        if lo <= len(digits) <= hi and _luhn(digits):
+            return True
+    return bool(IBAN.search(text) or SECRET_WORD.search(text) or CREDENTIAL.search(text))
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v)
+
+
+def preset_decision(category, preset):
+    """The preset rule alone (ECHO's Preset.decide), before any floor."""
+    rule = PRESETS[preset]["rule"]
+    if tier(category) <= rule["allow_max_tier"] or category in rule["allow"]:
+        return ALLOW
+    if category in rule["ask"]:
+        return ASK_FIRST
+    return rule["otherwise"]
+
+
+def decide(category, preset, *, foreground_app="", args=None, handoff_grant=False):
+    """Return "allow", "ask_first" or "block" for one action."""
+    if category not in CATEGORIES:
+        raise ValueError(f"unknown category: {category!r}")
+    if preset not in PRESETS:
+        raise ValueError(f"unknown preset: {preset!r}")
+    if category in FLOORS["always_block"]:
+        return BLOCK
+    if (foreground_app and is_sensitive_app(foreground_app)
+            and category not in FLOORS["sensitive_app_block_except"]):
+        return BLOCK
+    if FLOORS["secret_args_block"] and any(looks_secret(s) for s in _strings(args)):
+        return BLOCK
+    decision = preset_decision(category, preset)
+    if decision == BLOCK:
+        return BLOCK
+    if category in FLOORS["never_allow"]:
+        return ASK_FIRST
+    if category in FLOORS["ask_unless_handoff_grant"]:
+        return ALLOW if handoff_grant else ASK_FIRST
+    return decision
