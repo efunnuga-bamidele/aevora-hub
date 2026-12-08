@@ -126,7 +126,7 @@
       }
     },
     "HandoffReply": {
-      "description": "Device to Hub, sent when the owner taps Bring reply back on a chatgpt_open card: the latest ChatGPT reply, read once. handoff_id is the one in that chatgpt_open request's args; device is this device's id. The Hub accepts one reply per handoff_id, refuses one whose issued_at is more than 60 s from its clock, and refuses secret-looking text. The Hub sends no answer.",
+      "description": "Device to Hub, sent when the owner taps Bring reply back on a chatgpt_open card: the latest ChatGPT reply, read once. handoff_id is the one in that chatgpt_open request's args; device is this device's id. The Hub accepts one reply per handoff_id, refuses one whose issued_at is more than 60 s from its clock, and hides lines that look secret (alone, or with the next line) as [hidden]. The Hub sends no answer.",
       "type": "object",
       "additionalProperties": false,
       "required": ["handoff_id", "device", "text", "issued_at", "sig"],

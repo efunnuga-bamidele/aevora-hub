@@ -304,3 +304,11 @@ def test_redact_lines_hides_only_secret_lines():
     text = "Plan for Tuesday\nYour code: 482913\nMeeting at 1430"
     assert redact_lines(text) == "Plan for Tuesday\n[hidden]\nMeeting at 1430"
     assert redact_lines("nothing secret here") == "nothing secret here"
+
+
+def test_redact_lines_hides_a_secret_split_across_two_lines():
+    from aevora_shared.guardian import looks_secret, redact_lines
+    text = "Here it is.\nYour password:\nhunter2-secret\nBye"
+    assert not any(looks_secret(line) for line in text.split("\n"))  # no line alone is caught
+    assert redact_lines(text) == "Here it is.\n[hidden]\n[hidden]\nBye"
+    assert redact_lines("Your one-time code is\n482913\nthanks") == "[hidden]\n[hidden]\nthanks"

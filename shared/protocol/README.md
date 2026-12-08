@@ -116,10 +116,11 @@ reply back, on the connection the device is already identified on:
 
 The Hub checks, in order: the device id is the one this connection is identified as; `sig`
 verifies with the paired key; `issued_at` is within 60 s of the Hub clock; `handoff_id` is waiting
-on this device (one reply each, so a replay is ignored); `text` passes the Guardian secret-text
-floor (`looks_secret`). A frame failing the schema (a missing `sig`, say) closes the connection
-like any invalid frame; any other refusal is logged and the message ignored, except secret-looking
-text, which ends that hand-off as refused. The Hub sends nothing back.
+on this device (one reply each, so a replay is ignored). A frame failing the schema (a missing
+`sig`, say) closes the connection like any invalid frame; any other refusal is logged and the
+message ignored. The reply is then accepted with every line that looks secret hidden: a line the
+Guardian secret-text floor (`looks_secret`) flags on its own, and both lines of an adjacent pair
+it flags only when read together, are replaced by `[hidden]`. The Hub sends nothing back.
 
 **`fullcontrol_grant`** (category `ai_handoff`, tier 3: always a card). Args
 `{"scope": "task:<id>" | "minutes:15|60|120|240"}`. The card shows the OpenAI Terms of Use warning
@@ -136,5 +137,10 @@ The device may narrow the scope (any valid scope is accepted) and sets `daily_li
 setting (default 10; Claude cannot change it). The Hub refuses a grant whose `sig`, `request_id` or
 `device` does not match, whose `issued_at` is more than 60 s off its clock, or whose `expires_at`
 is past or more than 4 h after `issued_at`; it re-verifies `sig` every time the grant is used. A
-grant ends at `expires_at`, when the device reports `kill`, and when the Hub is switched off,
-revoked or exported.
+grant ends at `expires_at`, when the device reports `kill`, when the granting device's link drops
+or it sends no Heartbeat for 90 s, and when the Hub is switched off, revoked or exported.
+
+**Full control is advisory on the Hub's side.** It is executed by Claude in Chrome on the laptop;
+the slot gate (`chatgpt_fullcontrol_claim`) is something Claude is instructed to use, and the Hub
+cannot block a browser click. Phones and tablets never send for Full control: a Send tap there is
+an ordinary tier-3 `tap`, which always shows an approval card. No device counts or refuses slots.

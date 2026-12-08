@@ -14,6 +14,9 @@ LOOPBACK = "127.0.0.1"  # every listener binds here; Tailscale serve/Funnel publ
 DEFAULT_CONFIG = Path("~/.config/aevora-hub/config.toml")
 CLIENT_ID_ENV = "AEVORA_HUB_GITHUB_CLIENT_ID"
 CLIENT_SECRET_ENV = "AEVORA_HUB_GITHUB_CLIENT_SECRET"
+# Claude's connector callback for claude.ai, Desktop, mobile and Cowork (Anthropic's connector
+# authentication docs). Claude Code would need its loopback redirects added by hand.
+CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 
 
 class ConfigError(ValueError):
@@ -29,7 +32,9 @@ class Config:
     device_port: int = 8711
     admin_port: int = 8712
     state_dir: Path = Path("~/.local/share/aevora-hub")
-    allowed_github_logins: list[str] = field(default_factory=list)
+    allowed_github_ids: list[int] = field(default_factory=list)      # who may sign in
+    allowed_github_logins: list[str] = field(default_factory=list)   # labels for the log only
+    allowed_client_redirect_uris: list[str] = field(default_factory=lambda: [CLAUDE_CALLBACK])
     oauth_secret_file: Path | None = None  # TOML with client_id / client_secret, mode 0600
 
     @property
@@ -73,4 +78,9 @@ def load(path=None):
     if cfg.oauth_secret_file is not None:
         cfg.oauth_secret_file = Path(cfg.oauth_secret_file).expanduser()
     cfg.allowed_github_logins = [str(x) for x in cfg.allowed_github_logins]
+    try:
+        cfg.allowed_github_ids = [int(x) for x in cfg.allowed_github_ids]
+    except (TypeError, ValueError):
+        raise ConfigError("allowed_github_ids must be numbers (your GitHub user id)") from None
+    cfg.allowed_client_redirect_uris = [str(x) for x in cfg.allowed_client_redirect_uris]
     return cfg

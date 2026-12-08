@@ -28,6 +28,8 @@ from . import state
 from .audit import HEAD_FILE
 from .handoff import LOG_DB as HANDOFF_DB
 from .handoff import void_grant
+from .lock import LOCK_FILE
+from .pairing import PAIRING_FILE
 
 MAGIC = b"AEVHUB\x00"
 VERSION = 1
@@ -38,6 +40,7 @@ MOVED = "moved"
 AUDIT_DB = "audit.db"
 SKIP_SUFFIXES = (".tmp", "-journal", "-wal", "-shm")  # half-written files and SQLite scratch
 SKIP_DIRS = {"__pycache__"}
+SKIP_NAMES = {LOCK_FILE, PAIRING_FILE}  # this host's lock and its unused pairing codes stay here
 MIN_PASSPHRASE = 12
 
 
@@ -126,7 +129,7 @@ def pack(state_dir):
             for f in sorted(files):
                 rel = (rel_root / f).as_posix()
                 path = Path(root) / f
-                if rel in audit or f.endswith(SKIP_SUFFIXES) \
+                if rel in audit or f.endswith(SKIP_SUFFIXES) or rel in SKIP_NAMES \
                         or path.is_symlink() or not path.is_file():
                     continue
                 add(rel, path.read_bytes())

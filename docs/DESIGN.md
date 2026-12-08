@@ -92,12 +92,15 @@ If nobody answers the card within 120 s the action is **denied**, and Claude is 
 
 ## 4. Security model
 
-1. **Smallest public surface.** Only `/mcp` and the OAuth endpoints go through Funnel. The admin
-   page, pairing and device sockets listen on the tailnet address only. Per-token rate limits.
-2. **Who may call.** OAuth sign-in; the Hub accepts exactly one GitHub login. Short-lived tokens.
-   `aevora-hub revoke` voids every token at once.
-3. **Which devices are real.** Pairing by a QR code shown on the Hub's tailnet-only admin page and
-   scanned on the device. The device makes an Ed25519 key pair in Android Keystore (cannot be
+1. **Smallest public surface.** Only `/mcp` and the OAuth endpoints go through Funnel. The
+   read-only admin page and the device socket listen on the tailnet address only. Per-token rate
+   limits.
+2. **Who may call.** OAuth sign-in; the Hub accepts exactly one GitHub account, by numeric user
+   id (the login is only a label). Only Claude's connector callback may register. Short-lived
+   tokens. `aevora-hub revoke` voids every token, and every sign-in begun before it, at once.
+3. **Which devices are real.** Pairing by a one-time QR code printed by `aevora-hub pair NAME` in
+   the Hub host's own shell (no port issues codes: any Android app can reach loopback) and
+   scanned on the device; a name already paired needs `--replace`. The device makes an Ed25519 key pair in Android Keystore (cannot be
    exported); the Hub keeps the public key. Every request is signed by the Hub and every result by
    the device; request ids are single use, so replays are refused. Tailscale ACL: devices may reach
    the Hub's port, nothing else; the Hub never connects *into* a phone.
@@ -287,8 +290,18 @@ installed and signed in on the device that does the hand-off.
 
 | Path | Works with laptop off | Limits enforced | Notes |
 |---|---|---|---|
-| **Tablet/phone Android Agent drives the ChatGPT app** (*proposed*) | Yes | Yes: Hub and device both count and refuse | Same accessibility engine as Phase 2 |
-| Claude in Chrome on the laptop | No | Only advisory: Chrome actions do not pass through the Hub, so Claude must ask the Hub for a slot first | Needs Google Chrome (not other Chromium browsers), desktop only |
+| Tablet/phone Android Agent drives the ChatGPT app (*not built*) | Yes | Would need the device to count and refuse; not implemented | Same accessibility engine as Phase 2 |
+| **Claude in Chrome on the laptop** (what Full control is today) | No | Only advisory: Chrome actions do not pass through the Hub, so Claude must ask the Hub for a slot first | Needs Google Chrome (not other Chromium browsers), desktop only |
+
+**How Full control is enforced (as built, Phase 3 review).** Full control is executed by Claude
+in Chrome on the laptop. The Hub's grant and slot gate (`chatgpt_fullcontrol_claim`) is
+**advisory**: Claude is instructed to claim a slot before every send and to stop when told to use
+Ask me, and the Hub counts slots against the device-signed daily limit, but the Hub cannot block
+a browser click, so nothing stops a send made without a slot. On phones and tablets the Agent
+never presses Send for Full control: any Send tap there is an ordinary tier-3 `tap` that always
+shows an approval card. The grant ends when it expires, when the device reports `kill`, when the
+granting device's link drops or it sends no Heartbeat for 90 s, and when the Hub is switched
+off, revoked or exported.
 
 ### Grants, limits, fallback
 
@@ -301,7 +314,8 @@ installed and signed in on the device that does the hand-off.
   missing (message box, Send button, reply area), ChatGPT app version changed since last check,
   sign-in screen, "verify you are human" page, rate-limit message, or no finished reply within
   120 s. The agent stops, logs the reason, and opens Ask me instead. It never solves CAPTCHAs.
-- **Floors still apply**: prompts with secret-looking text are refused; no files outside the
+- **Floors still apply**: prompts with secret-looking text are refused; in replies, lines that
+  look secret (alone or read with the next line) are hidden; no files outside the
   Aevora Share folder; nothing read from a banking/password app is ever forwarded.
 - **Untrusted reply**: ChatGPT's reply is returned to Claude marked as outside content.
 

@@ -1,9 +1,9 @@
 """aevora-hub serve [--no-auth] | off | on | status | revoke | export FILE | import FILE [--replace]
-| handoff-log list|clear
+| handoff-log list|clear | pair NAME [--kind phone|tablet|laptop] [--local] [--replace]
 
 serve runs three loopback listeners in one process: MCP over streamable HTTP at /mcp (Funnel
-publishes it with the OAuth paths), the device WebSocket and the admin page (tailnet only via
-`tailscale serve`).
+publishes it with the OAuth paths), the device WebSocket and the read-only admin page (tailnet
+only via `tailscale serve`). Pairing codes come only from `pair`, run in the Hub host's shell.
 """
 import argparse
 import asyncio
@@ -133,6 +133,33 @@ def cmd_handoff_log(cfg, action):
         log.close_db()
 
 
+def cmd_pair(cfg, name, kind=None, local=False, replace=False, out=None):
+    """Print a one-time pairing payload (JSON line and a terminal QR) for `name`."""
+    import json
+
+    from .keys import load_or_create
+    from .pairing import PAIRING_SECONDS, PairingRefused, issue
+    out = out or sys.stdout
+    try:
+        payload = issue(cfg.state_dir, load_or_create(cfg.state_dir), name,
+                        device_url=cfg.device_url, port=cfg.device_port, kind=kind, local=local,
+                        replace=replace)
+    except PairingRefused as exc:
+        raise SystemExit(str(exc)) from None
+    text = json.dumps(payload, separators=(",", ":"))
+    try:
+        import qrcode
+        qr = qrcode.QRCode(border=1)
+        qr.add_data(text)
+        qr.print_ascii(out=out, invert=True)
+    except ImportError:
+        pass
+    print(f"Pairing code for the {name}, works once within {PAIRING_SECONDS // 60} minutes"
+          + (" (replaces the device paired under that name when it completes)" if replace else "")
+          + ". Scan the QR in the Aevora Agent, or paste this line:", file=out)
+    print(text, file=out, flush=True)
+
+
 def build_hub(cfg):
     from .audit import Audit
     from .devices import Devices
@@ -146,6 +173,14 @@ def build_hub(cfg):
     link = Link(devices, load_or_create(cfg.state_dir), audit, device_url=cfg.device_url,
                 port=cfg.device_port)
     return Hub(cfg.state_dir, devices, audit, link)
+
+
+def uvicorn_config(app, port):
+    """No access log and warnings only: an access line would put the OAuth callback's ?code=
+    (and the rest of every request line) into the Termux log."""
+    import uvicorn
+    return uvicorn.Config(app, host=cfgmod.LOOPBACK, port=port, log_level="warning",
+                          access_log=False)
 
 
 async def serve(cfg, no_auth):
@@ -169,7 +204,7 @@ async def serve(cfg, no_auth):
     mcp = build_server(hub, auth=auth)
     mcp_app = mcp.http_app(path="/mcp", allowed_hosts=[h for h in [cfg.public_host] if h])
     admin_app = build_admin(hub, ["127.0.0.1", "localhost"] + ([cfg.admin_host] if cfg.admin_host else []))
-    servers = [_Server(uvicorn.Config(app, host=cfgmod.LOOPBACK, port=port, log_level="info"))
+    servers = [_Server(uvicorn_config(app, port))
                for app, port in ((mcp_app, cfg.mcp_port), (admin_app, cfg.admin_port))]
     await hub.link.start()
     from .handoff import purge_daily
@@ -206,6 +241,15 @@ def main(argv=None):
                      help="the state folder is not empty: move it aside and load the bundle")
     hlog = sub.add_parser("handoff-log", help="list (decrypted) or clear the Send to ChatGPT log")
     hlog.add_argument("action", choices=["list", "clear"])
+    pair = sub.add_parser("pair", help="print a one-time pairing code (QR and JSON) for a device")
+    pair.add_argument("name", help="the name for the device, e.g. phone, tablet or laptop")
+    pair.add_argument("--kind", choices=["phone", "tablet", "laptop"],
+                      help="only a device of this kind may use the code")
+    pair.add_argument("--local", action="store_true",
+                      help="for the Aevora Agent on this Hub host: ws://127.0.0.1, not the "
+                           "tailnet address")
+    pair.add_argument("--replace", action="store_true",
+                      help="the name is already paired: replace that device once this one pairs")
     args = parser.parse_args(argv)
 
     cfg = cfgmod.load()
@@ -218,6 +262,9 @@ def main(argv=None):
         return 0
     if args.cmd == "handoff-log":
         cmd_handoff_log(cfg, args.action)
+        return 0
+    if args.cmd == "pair":
+        cmd_pair(cfg, args.name, args.kind, args.local, args.replace)
         return 0
     if args.cmd == "serve":
         if args.no_auth:

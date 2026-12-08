@@ -9,6 +9,7 @@ never tool arguments, message text, typed text or what a device returned.
 import hashlib
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -30,7 +31,8 @@ class Audit:
         self.path = Path(state_dir) / "audit.db"
         self.head_path = Path(state_dir) / HEAD_FILE
         self.clock = clock
-        self.db = sqlite3.connect(self.path, check_same_thread=False)
+        self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        self.lock = threading.Lock()  # one connection, used from MCP worker threads too
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "ts INTEGER NOT NULL, event TEXT NOT NULL, device TEXT, request_id TEXT, tool TEXT, "
@@ -42,22 +44,33 @@ class Audit:
             preset=None, decision=None, status=None, reason=None):
         values = [int(self.clock()), event, device, request_id, tool, category, tier, preset,
                   decision, status, (reason or None) and str(reason)[:120]]
-        with self.db:
-            last = self.db.execute("SELECT hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
-            prev = last[0] if last else GENESIS
-            digest = _row_hash(prev, values)
-            cur = self.db.execute(
-                f"INSERT INTO audit ({', '.join(COLUMNS)}, prev_hash, hash) "
-                f"VALUES ({', '.join('?' * (len(COLUMNS) + 2))})",
-                [*values, prev, digest])
-            # Written while this transaction holds the write lock, so a reader that takes the
-            # lock (export) sees the head and the rows agree.
-            write_private(self.head_path, f"{cur.lastrowid} {digest}\n")
+        # BEGIN IMMEDIATE takes SQLite's write lock before the last hash is read, so another
+        # process (the CLI) cannot append between that read and this insert; the thread lock
+        # keeps this process's threads from sharing one transaction on the shared connection.
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                last = self.db.execute(
+                    "SELECT hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
+                prev = last[0] if last else GENESIS
+                digest = _row_hash(prev, values)
+                cur = self.db.execute(
+                    f"INSERT INTO audit ({', '.join(COLUMNS)}, prev_hash, hash) "
+                    f"VALUES ({', '.join('?' * (len(COLUMNS) + 2))})",
+                    [*values, prev, digest])
+                # Written while this transaction holds the write lock, so a reader that takes
+                # the lock (export) sees the head and the rows agree.
+                write_private(self.head_path, f"{cur.lastrowid} {digest}\n")
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
 
     def recent(self, limit=50):
-        rows = self.db.execute(
-            f"SELECT id, {', '.join(COLUMNS)} FROM audit ORDER BY id DESC LIMIT ?",
-            (max(1, min(int(limit), 500)),)).fetchall()
+        with self.lock:
+            rows = self.db.execute(
+                f"SELECT id, {', '.join(COLUMNS)} FROM audit ORDER BY id DESC LIMIT ?",
+                (max(1, min(int(limit), 500)),)).fetchall()
         return [dict(zip(("id", *COLUMNS), row)) for row in rows]
 
     def read_head(self):
@@ -72,8 +85,11 @@ class Audit:
         """True if every row's hash matches its contents and the row before it, and the last
         row is the one audit_head names (no head is fine only for an empty log)."""
         prev, last = GENESIS, None
-        for row in self.db.execute(
-                f"SELECT id, {', '.join(COLUMNS)}, prev_hash, hash FROM audit ORDER BY id"):
+        with self.lock:
+            rows = self.db.execute(
+                f"SELECT id, {', '.join(COLUMNS)}, prev_hash, hash FROM audit ORDER BY id"
+            ).fetchall()
+        for row in rows:
             values, prev_hash, digest = list(row[1:-2]), row[-2], row[-1]
             if prev_hash != prev or _row_hash(prev, values) != digest:
                 return False

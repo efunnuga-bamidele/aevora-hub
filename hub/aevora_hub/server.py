@@ -86,8 +86,9 @@ class Hub:
 
     def __init__(self, state_dir, devices, audit, link):
         self.state_dir, self.devices, self.audit, self.link = state_dir, devices, audit, link
-        self.handoff = Handoffs(state_dir, devices, audit, clock=link.clock)
+        self.handoff = Handoffs(state_dir, devices, audit, clock=link.clock, online=link.online)
         link.on_handoff_reply = self.handoff.receive_reply
+        link.on_disconnect = self.handoff.device_gone
 
     def kind(self, device):
         """The device kind given at pairing (phone, tablet, laptop), or None if not paired."""

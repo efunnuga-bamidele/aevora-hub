@@ -1,15 +1,13 @@
 """Send to ChatGPT hand-off on the Hub: Ask me, the Full control gate, the encrypted log, and
-loopback pairing for the Hub host's own Agent."""
+the Hub's locks under parallel tool calls."""
 import asyncio
 import json
 import time
 
 import pytest
 from fastmcp import Client
-from starlette.testclient import TestClient
 
 from aevora_hub import cli, handoff, move, state
-from aevora_hub.admin import build_admin
 from aevora_hub.handoff import HandoffLog
 from aevora_hub.server import build_server
 from aevora_shared import protocol as p
@@ -148,6 +146,15 @@ async def test_secret_lines_in_reply_are_hidden(setup):
     assert "hunter2" not in str(out)
     [row] = hub.handoff.log.rows()
     assert "hunter2" not in (row["reply"] or "")
+
+
+async def test_secret_split_across_two_reply_lines_is_hidden(setup):
+    hub, device, client = setup
+    hid = await open_handoff(client, device)
+    await send_reply(device, hid, "Sure.\nYour password:\nhunter2-secret\nAnything else?")
+    out = _data(await client.call_tool("chatgpt_reply", {"handoff_id": hid, "wait_seconds": 5}))
+    assert out["status"] == "reply"
+    assert out["reply"] == "Sure.\n[hidden]\n[hidden]\nAnything else?"
 
 
 async def test_secret_prompt_never_reaches_the_device(setup):
@@ -381,26 +388,70 @@ def test_retention_purge(tmp_path):
     reopened.close_db()
 
 
-# --- loopback pairing ------------------------------------------------------------------------
-async def test_loopback_pairing_payload(tmp_path):
-    hub = make_hub(tmp_path / "s")
-    hub.link.device_url = "wss://aevora-hub.example-tailnet.ts.net:8711"
-    await hub.link.start()
-    try:
-        assert hub.link.new_pairing("phone")["hub_url"].startswith("wss://")
-        payload = hub.link.new_pairing("tablet", loopback=True)
-        assert payload["hub_url"] == f"ws://127.0.0.1:{hub.link.port}"
-        p.validate(payload, "PairingPayload")
-        device = await FakeDevice(payload, kind="tablet").connect()
-        assert (await device.pair())[0] == "pair_accept"  # the device socket takes it unchanged
-        await device.ws.close()
-        page = TestClient(build_admin(hub, ["testserver"]))
-        assert "Pair this device (the Hub host itself)" in page.get("/").text
-        body = page.post("/pair", content="name=tablet&loopback=1",
-                         headers={"content-type": "application/x-www-form-urlencoded"}).text
-        assert f"ws://127.0.0.1:{hub.link.port}" in body
-        body = page.post("/pair", content="name=phone",
-                         headers={"content-type": "application/x-www-form-urlencoded"}).text
-        assert "wss://aevora-hub.example-tailnet.ts.net:8711" in body
-    finally:
-        await hub.link.stop()
+# --- the grant ends with the device's link (R3) ----------------------------------------------
+async def test_link_drop_ends_the_grant(setup):
+    hub, device, client = setup
+    await get_grant(client, device)
+    await device.ws.close()
+    await wait_for(lambda: not (hub.state_dir / handoff.GRANT_FILE).exists())
+    assert hub.audit.recent(1)[0]["reason"] == "device_offline"
+    assert (await claim(client))["reason"] == "no_grant"
+
+
+async def test_grant_ends_when_the_device_is_offline_at_claim(setup):
+    hub, device, client = setup
+    await get_grant(client, device)
+    hub.link.on_disconnect = None  # as after a Hub restart: no drop was seen, the link is gone
+    await device.ws.close()
+    await wait_for(lambda: not hub.link.online("phone"))
+    assert (await claim(client))["reason"] == "device_offline"
+    assert not (hub.state_dir / handoff.GRANT_FILE).exists()
+
+
+async def test_silent_device_ends_the_grant(setup):
+    hub, device, client = setup
+    await get_grant(client, device)
+    hub.devices.entries["phone"]["last_heartbeat"] -= handoff.HEARTBEAT_SILENCE + 1
+    assert (await claim(client))["reason"] == "device_silent"
+    assert not (hub.state_dir / handoff.GRANT_FILE).exists()
+
+
+# --- switched off between check and write (R6) -----------------------------------------------
+def _off_after_writing(monkeypatch, hub, name):
+    real = handoff.write_private
+
+    def write(path, text):
+        real(path, text)
+        if path.name == name:
+            state.set_off(hub.state_dir, True)
+    monkeypatch.setattr(handoff, "write_private", write)
+
+
+async def test_off_during_grant_write_leaves_no_grant(setup, monkeypatch):
+    hub, device, client = setup
+    _off_after_writing(monkeypatch, hub, handoff.GRANT_FILE)
+    out = await get_grant(client, device)
+    assert out["use"] == "ask_me" and out["reason"] == "hub_off"
+    assert not (hub.state_dir / handoff.GRANT_FILE).exists()
+
+
+async def test_off_during_claim_issues_no_slot(setup, monkeypatch):
+    hub, device, client = setup
+    await get_grant(client, device)
+    _off_after_writing(monkeypatch, hub, handoff.COUNT_FILE)
+    out = await claim(client)
+    assert out["use"] == "ask_me" and out["reason"] == "hub_off"
+    assert hub.handoff.slots == {} and hub.handoff.used_today()[1] == 0
+    assert not (hub.state_dir / handoff.GRANT_FILE).exists()
+
+
+# --- parallel claims (R2) --------------------------------------------------------------------
+async def test_parallel_claims_respect_the_daily_limit(setup):
+    """Sync tools run in worker threads: 20 claims at once must hand out exactly 3 slots."""
+    hub, device, client = setup
+    await get_grant(client, device, daily_limit=3)
+    outs = await asyncio.gather(*(claim(client, prompt=f"{PROMPT} {i}") for i in range(20)))
+    assert sum(o["use"] == "full_control" for o in outs) == 3
+    assert sum(o.get("reason") == "daily_limit" for o in outs) == 17
+    assert hub.handoff.used_today()[1] == 3 and len(hub.handoff.slots) == 3
+    assert hub.audit.verify_chain()
