@@ -10,6 +10,7 @@ import org.aevora.agent.core.DeviceKind
 import org.aevora.agent.core.Fixtures
 import org.aevora.agent.core.SignedKind
 import org.aevora.agent.core.Signing
+import org.aevora.agent.guardian.Grants
 import org.aevora.agent.guardian.Guardian
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -40,9 +41,12 @@ class FakeHubE2ETest {
         assertEquals(paired, store.pairing)
 
         val scheduler = ExecutorScheduler()
+        val guardian = Guardian(Fixtures.taxonomy)
+        val approvals = Approvals(guardian, Grants(SoftGrantKey(), Clock.SYSTEM::now), scheduler, Clock.SYSTEM, FakeLock())
         val link = HubLink(
-            store, signer, KeyPath.WRAPPED, Guardian(Fixtures.taxonomy), sockets, scheduler, Clock.SYSTEM,
-            FakeStatus(), "0.1.0-e2e", log = { println("link: $it") },
+            store, signer, KeyPath.WRAPPED, guardian, sockets, scheduler, Clock.SYSTEM,
+            FakeStatus(), "0.1.0-e2e", approvals, NotificationsTool(guardian, FakeNotifications()),
+            log = { println("link: $it") },
         )
         try {
             assertTrue(link.start())

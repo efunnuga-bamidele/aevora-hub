@@ -1,8 +1,11 @@
 package org.aevora.agent
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -23,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,9 +44,32 @@ import org.aevora.agent.link.OkHttpSockets
 import org.aevora.agent.link.PairingClient
 import org.aevora.agent.link.PairingException
 import org.aevora.agent.service.AgentControl
+import org.aevora.agent.service.NotificationService
+import org.aevora.agent.ui.PicklistScreen
 
-/** Pairing and the on/off switch. Approval cards come in the next slice. */
+/**
+ * Pairing, the on/off switch, notification access, and the banking-apps picklist (shown after
+ * pairing until the owner has been through it once, and from the button below).
+ */
 class MainActivity : ComponentActivity() {
+    /** Bumped on every resume, so the screen re-reads settings the owner may have changed. */
+    private var resumes by mutableIntStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        resumes++
+    }
+
+    private fun openNotificationAccess() {
+        val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, NotificationService.component(this).flattenToString())
+        try {
+            startActivity(detail)
+        } catch (e: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -66,6 +93,9 @@ class MainActivity : ComponentActivity() {
         var pasted by remember { mutableStateOf("") }
         var message by remember { mutableStateOf<String?>(null) }
         var busy by remember { mutableStateOf(false) }
+        var picklistSeen by remember { mutableStateOf(true) }
+        var editPicklist by remember { mutableStateOf(false) }
+        var notificationAccess by remember { mutableStateOf(true) }
         val linkState by app.linkState.collectAsState()
 
         suspend fun refresh() {
@@ -75,6 +105,8 @@ class MainActivity : ComponentActivity() {
             keyLabel = label
             paired = p
             kill = k
+            picklistSeen = withContext(Dispatchers.IO) { app.store.picklistSeen }
+            notificationAccess = NotificationService.accessGranted(this@MainActivity)
         }
 
         val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -109,7 +141,15 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        LaunchedEffect(Unit) { refresh() }
+        LaunchedEffect(resumes) { refresh() }
+
+        if (paired != null && (!picklistSeen || editPicklist)) {
+            PicklistScreen(app) {
+                editPicklist = false
+                scope.launch { refresh() }
+            }
+            return
+        }
 
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Aevora Agent", style = MaterialTheme.typography.headlineSmall)
@@ -158,6 +198,15 @@ class MainActivity : ComponentActivity() {
                         }
                     }) { Text("Unpair") }
                 }
+                if (!notificationAccess) {
+                    Text("Notification access is off, so the Hub cannot list your notifications.")
+                    Button(onClick = { openNotificationAccess() }) { Text("Turn on notification access") }
+                    Text(
+                        "If Android says the setting is restricted: App info > menu (three dots) > Allow restricted settings, then try again.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                OutlinedButton(onClick = { editPicklist = true }) { Text("Banking and payment apps") }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
         }

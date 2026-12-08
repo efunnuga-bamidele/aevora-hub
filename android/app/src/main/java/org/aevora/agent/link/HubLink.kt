@@ -20,6 +20,8 @@ import org.aevora.agent.core.ResultStatus
 import org.aevora.agent.core.SignedKind
 import org.aevora.agent.core.Signer
 import org.aevora.agent.core.Signing
+import org.aevora.agent.guardian.AuditLog
+import org.aevora.agent.guardian.AuditRow
 import org.aevora.agent.guardian.Decision
 import org.aevora.agent.guardian.Guardian
 
@@ -42,8 +44,11 @@ class ExecutorScheduler(
 /**
  * The paired device's link to its Hub: one WebSocket, reconnected with [Backoff]; a signed
  * Heartbeat on connect and every [HEARTBEAT_MS]; each ActionRequest checked (Hub signature, this
- * device, ReplayGuard, Guardian) and answered with a device-signed ActionResult. This slice runs
- * only `device_status`; the kill switch ([kill]) closes everything and keeps it closed.
+ * device, ReplayGuard, Guardian) and answered with a device-signed ActionResult. Runs
+ * `device_status` and `list_notifications`; Guardian's `ask_first` goes to an on-device card
+ * ([Approvals]) and is answered when the card is. Every request that reaches Guardian gets one
+ * generic [audit] row. The kill switch ([kill]) closes everything, voids cards and grants, and
+ * keeps it closed.
  *
  * Every callback carries the connection generation it belongs to; [stop] bumps it, so a late
  * callback from a closed socket or a cancelled timer does nothing.
@@ -58,6 +63,9 @@ class HubLink(
     private val clock: Clock,
     private val status: DeviceStatusSource,
     private val appVersion: String,
+    private val approvals: Approvals,
+    private val notifications: NotificationsTool,
+    private val audit: AuditLog = AuditLog {},
     private val backoff: Backoff = Backoff(),
     private val log: (String) -> Unit = {},
     private val onState: (LinkState) -> Unit = {},
@@ -94,7 +102,7 @@ class HubLink(
         stop()
     }
 
-    /** Closes the socket and voids timers and in-flight callbacks. */
+    /** Closes the socket and voids timers, in-flight callbacks, approval cards and grants. */
     @Synchronized
     fun stop() {
         running = false
@@ -106,6 +114,7 @@ class HubLink(
         socket?.close()
         socket = null
         setState(LinkState.STOPPED)
+        approvals.voidAll()
     }
 
     private fun setState(next: LinkState) {
@@ -226,13 +235,34 @@ class HubLink(
         val category = guardian.tools[req.tool]
             ?: return result(req, ResultStatus.BLOCKED, reason("unknown tool"))
         if (category != req.category) return result(req, ResultStatus.BLOCKED, reason("category does not match the tool"))
-        return when (guardian.decide(category, preset(), args = req.args, tool = req.tool)) {
-            Decision.BLOCK -> result(req, ResultStatus.BLOCKED, reason("blocked by the device guardian"))
-            Decision.ASK_FIRST -> result(req, ResultStatus.DENIED, reason("approval cards arrive in the next version"))
-            Decision.ALLOW ->
-                if (req.tool == DEVICE_STATUS) result(req, ResultStatus.DONE, deviceStatus())
-                else result(req, ResultStatus.BLOCKED, reason("not available yet"))
+        val decision = guardian.decide(category, preset(), args = req.args, tool = req.tool)
+        return when {
+            decision == Decision.BLOCK -> finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "blocked by the device guardian"))
+            req.tool !in RUNNABLE -> finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet"))
+            decision == Decision.ALLOW -> finish(req, decision, runTool(req))
+            approvals.submit(req, ::runTool) { outcome -> replyLater(req, outcome) } -> null
+            else -> finish(req, decision, ToolOutcome.reason(ResultStatus.DENIED, Approvals.BUSY))
         }
+    }
+
+    /** Sends the answer to a card on the current connection, if there is one. */
+    private fun replyLater(req: ActionRequest, outcome: ToolOutcome) = synchronized(this) {
+        val msg = finish(req, Decision.ASK_FIRST, outcome)
+        socket?.send(Envelope(EnvelopeType.ACTION_RESULT, msg).encode())
+    }
+
+    private fun runTool(req: ActionRequest): ToolOutcome = when (req.tool) {
+        DEVICE_STATUS -> ToolOutcome(ResultStatus.DONE, deviceStatus())
+        NotificationsTool.TOOL -> notifications.run()
+        else -> ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet")
+    }
+
+    /** Audits [req] (never its args or the result body) and signs its ActionResult. */
+    private fun finish(req: ActionRequest, decision: Decision, outcome: ToolOutcome): JsonObject {
+        val why = (outcome.body as? JsonObject)?.get("reason")?.let { (it as? JsonPrimitive)?.content }
+        val text = if (outcome.status == ResultStatus.DONE || why == null) outcome.status.id else "${outcome.status.id}: $why"
+        audit.append(AuditRow(clock.now(), req.id, req.tool, req.category, decision.id, text))
+        return result(req, outcome.status, outcome.body)
     }
 
     private fun deviceStatus(): JsonObject = JsonObject(
@@ -254,5 +284,8 @@ class HubLink(
     companion object {
         const val HEARTBEAT_MS = 30_000L
         const val DEVICE_STATUS = "device_status"
+
+        /** The tools this version can run; any other tool is refused before a card is shown. */
+        val RUNNABLE = setOf(DEVICE_STATUS, NotificationsTool.TOOL)
     }
 }

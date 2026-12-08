@@ -25,9 +25,10 @@ object AgentControl {
         return start(context)
     }
 
-    /** Kill switch: persist kill=true, then stop the service (which closes the link). */
+    /** Kill switch: persist kill=true, void approval cards and grants, then stop the service (which closes the link). */
     fun kill(context: Context) {
         app(context).store.kill = true
+        app(context).approvals.voidAll()
         context.stopService(Intent(context, AgentService::class.java))
         refreshTile(context)
     }

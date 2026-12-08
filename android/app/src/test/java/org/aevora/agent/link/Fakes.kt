@@ -105,3 +105,39 @@ class FakeStatus(var batteryLevel: Int? = 81) : DeviceStatusSource {
 }
 
 fun JsonObject.str(name: String): String = (this[name] as kotlinx.serialization.json.JsonPrimitive).content
+
+/** HMAC-SHA256 under a random software key (the Keystore holds it on the device). */
+class SoftGrantKey : org.aevora.agent.guardian.GrantKey {
+    private val key = javax.crypto.spec.SecretKeySpec(ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }, "HmacSHA256")
+
+    override fun mac(data: ByteArray): ByteArray =
+        javax.crypto.Mac.getInstance("HmacSHA256").run {
+            init(key)
+            doFinal(data)
+        }
+}
+
+class FakeLock(var unlocked: Boolean = true) : DeviceLock {
+    override fun unlocked() = unlocked
+}
+
+class FakeNotifications(
+    var granted: Boolean = true,
+    val items: MutableList<DeviceNotification> = mutableListOf(),
+) : NotificationSource {
+    /** Counts executions of list_notifications. */
+    var reads = 0
+
+    override fun accessGranted() = granted
+    override fun active(): List<DeviceNotification> {
+        reads++
+        return items.toList()
+    }
+}
+
+class MemoryAudit : org.aevora.agent.guardian.AuditLog {
+    val rows = mutableListOf<org.aevora.agent.guardian.AuditRow>()
+    override fun append(row: org.aevora.agent.guardian.AuditRow) {
+        rows += row
+    }
+}

@@ -69,3 +69,25 @@ interface DeviceStatusSource {
     fun wifi(): Boolean
     fun tailnetReachable(): Boolean
 }
+
+/** One active notification as the listener sees it; [postedAt] is whole Unix seconds. */
+data class DeviceNotification(
+    val packageName: String,
+    val appLabel: String,
+    val postedAt: Long,
+    val title: String,
+    val text: String,
+    val key: String,
+)
+
+/** The device's active notifications (a NotificationListenerService on the device). */
+interface NotificationSource {
+    /** False until the owner turns on notification access for the agent. */
+    fun accessGranted(): Boolean
+    fun active(): List<DeviceNotification>
+}
+
+/** True only while the device is unlocked: no keyguard showing and no credential needed. */
+fun interface DeviceLock {
+    fun unlocked(): Boolean
+}

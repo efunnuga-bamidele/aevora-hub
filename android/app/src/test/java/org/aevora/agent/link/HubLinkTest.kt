@@ -14,6 +14,7 @@ import org.aevora.agent.core.Heartbeat
 import org.aevora.agent.core.ResultStatus
 import org.aevora.agent.core.SignedKind
 import org.aevora.agent.core.Signing
+import org.aevora.agent.guardian.Grants
 import org.aevora.agent.guardian.Guardian
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,9 +34,15 @@ class HubLinkTest {
     private val status = FakeStatus()
     private val sockets = FakeSockets()
 
+    private val lock = FakeLock()
+    private val grants = Grants(SoftGrantKey()) { clock.now }
+    private val approvals = Approvals(guardian, grants, scheduler, clock, lock)
+    private val notes = FakeNotifications()
+    private val audit = MemoryAudit()
+
     private fun link(sockets: SocketFactory = this.sockets, kv: KeyValueStore = this.kv) = HubLink(
         AgentStore(kv), deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, status, "0.1.0-test",
-        Backoff(random = Random(7)),
+        approvals, NotificationsTool(guardian, notes), audit, Backoff(random = Random(7)),
     )
 
     private fun request(
@@ -171,7 +178,7 @@ class HubLinkTest {
         results.forEach { assertTrue(Signing.verify(it, SignedKind.ActionResult, Signing.publicB64(deviceKey))) }
         assertEquals(
             listOf(
-                "denied" to "approval cards arrive in the next version",
+                "blocked" to "not available yet", // ask_first, but this version cannot open apps: no card
                 "blocked" to "blocked by the device guardian",
                 "blocked" to "category does not match the tool",
                 "blocked" to "not available yet",
