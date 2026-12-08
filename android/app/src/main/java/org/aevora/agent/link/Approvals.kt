@@ -1,5 +1,6 @@
 package org.aevora.agent.link
 
+import java.util.concurrent.Executor
 import org.aevora.agent.core.ActionRequest
 import org.aevora.agent.core.ResultStatus
 import org.aevora.agent.guardian.ApprovalCard
@@ -111,8 +112,12 @@ class Approvals(
         return true
     }
 
-    /** The kill switch or the agent stopping: every card and every unused grant is void. */
-    fun voidAll() {
+    /**
+     * The kill switch or the agent stopping: every card and every unused grant is void at once; the
+     * voided cards are answered "stopped" on [replyOn] (the caller's thread unless given), since an
+     * answer waits for the link's lock.
+     */
+    fun voidAll(replyOn: Executor = Executor { it.run() }) {
         val voided: List<Pending>
         synchronized(this) {
             voided = listOfNotNull(active) + queue
@@ -123,7 +128,7 @@ class Approvals(
         }
         if (voided.isEmpty()) return
         onChange()
-        voided.forEach { it.reply(ToolOutcome.reason(ResultStatus.DENIED, STOPPED)) }
+        replyOn.execute { voided.forEach { it.reply(ToolOutcome.reason(ResultStatus.DENIED, STOPPED)) } }
     }
 
     /** Runs [req] only if [grant] is live and bound to exactly its id, tool and args, and the kill switch is off. */

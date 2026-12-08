@@ -2,6 +2,8 @@ package org.aevora.agent
 
 import android.app.Application
 import java.io.File
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.aevora.agent.device.AndroidDeviceLock
 import org.aevora.agent.device.DataStoreKv
@@ -18,6 +20,7 @@ import org.aevora.agent.link.Approvals
 import org.aevora.agent.link.Clock
 import org.aevora.agent.link.ExecutorScheduler
 import org.aevora.agent.link.FilesTool
+import org.aevora.agent.link.KillSwitch
 import org.aevora.agent.link.LinkSlot
 import org.aevora.agent.link.LinkState
 import org.aevora.agent.link.NotificationsTool
@@ -50,7 +53,13 @@ class AgentApplication : Application() {
     val files by lazy { FilesTool(shareFolder) }
     val audit by lazy { FileAuditLog(File(filesDir, "audit.log")) }
 
-    /** The running service's link, so the kill switch can stop it at once (AgentControl.kill). */
+    /** One background thread that stops links and answers voided cards, in order, off the main thread. */
+    private val linkCloser: Executor by lazy {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "agent-link-close").apply { isDaemon = true } }
+    }
+    val killSwitch by lazy { KillSwitch(store, approvals, linkCloser) }
+
+    /** The running service's link, so the kill switch can stop it (AgentControl.kill). */
     @Volatile
     var linkSlot: LinkSlot? = null
 

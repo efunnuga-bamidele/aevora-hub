@@ -72,10 +72,12 @@ class AgentService : Service() {
     }
 
     override fun onDestroy() {
-        slot?.close() // waits for a start in progress, then stops that link
+        // Off the main thread: closing waits for a start in progress or an action holding the
+        // link's lock, then stops that link; its scheduler goes only after, so nothing is left to it.
+        val worker = scheduler
+        slot?.let { app.killSwitch.close(it) { worker?.shutdown() } } ?: worker?.shutdown()
         if (app.linkSlot === slot) app.linkSlot = null
         slot = null
-        scheduler?.shutdown()
         scheduler = null
         app.linkState.value = LinkState.STOPPED
         super.onDestroy()
