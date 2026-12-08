@@ -38,6 +38,11 @@ val copySharedTestResources = tasks.register<CopySharedFiles>("copySharedTestRes
     outputDir.set(layout.buildDirectory.dir("generated/sharedTestResources"))
 }
 
+// Release signing and version come only from environment variables, set by .github/workflows/release.yml
+// from GitHub secrets (see docs/RELEASE.md). Without them a release build is unsigned; debug builds
+// never read them and keep the default debug key.
+val releaseKeystore: String? = System.getenv("AEVORA_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "org.aevora.agent"
     compileSdk = 35
@@ -46,8 +51,25 @@ android {
         applicationId = "org.aevora.agent"
         minSdk = 33 // Android Keystore Ed25519 needs API 33
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = System.getenv("AEVORA_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("AEVORA_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0"
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("AEVORA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("AEVORA_KEY_ALIAS")
+                keyPassword = System.getenv("AEVORA_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     compileOptions {
