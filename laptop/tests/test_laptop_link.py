@@ -12,6 +12,7 @@ from aevora_hub.audit import Audit
 from aevora_hub.devices import Devices
 from aevora_hub.keys import load_or_create
 from aevora_hub.link import Link
+from aevora_hub.pairing import issue
 from aevora_laptop import store
 from aevora_laptop.adapter import Laptop, PairingError, pair
 from aevora_laptop.agent import OFF_REASON, AgentClient
@@ -52,7 +53,7 @@ async def paired_laptop(tmp_path, link, agent_state, **kw):
     paths = paths_in(tmp_path / "laptop")
     config = store.Config(device_name="Aevora test laptop",
                           agent_command=(sys.executable, str(FAKE_AGENT), str(agent_state)))
-    device_id = await pair(paths, config, json.dumps(link.new_pairing("laptop")))
+    device_id = await pair(paths, config, json.dumps(issue(link.state_dir, link.key, "laptop", port=link.port)))
     laptop = Laptop(paths, config, agent=AgentClient(config.agent_command), approver=approver(),
                     battery=lambda: 64, **kw)
     return laptop, device_id
@@ -145,7 +146,7 @@ async def test_pairing_refuses_bad_payload_and_reused_code(tmp_path, link, agent
     config = store.Config()
     with pytest.raises(PairingError):
         await pair(paths, config, "not json")
-    payload = json.dumps(link.new_pairing("laptop"))
+    payload = json.dumps(issue(link.state_dir, link.key, "laptop", port=link.port))
     await pair(paths, config, payload)
     with pytest.raises(PairingError, match="refused"):
         await pair(paths_in(tmp_path / "third"), config, payload)  # the code works once

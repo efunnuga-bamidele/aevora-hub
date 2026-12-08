@@ -9,6 +9,7 @@ from aevora_hub.audit import Audit
 from aevora_hub.devices import Devices
 from aevora_hub.keys import load_or_create
 from aevora_hub.link import Link
+from aevora_hub.pairing import issue
 from aevora_hub.server import Hub, build_server
 
 
@@ -90,6 +91,12 @@ def make_hub(state_dir, lifetime=p.MAX_LIFETIME):
     return Hub(state_dir, devices, audit, link)
 
 
+def pair_payload(hub, name, **kw):
+    """What `aevora-hub pair NAME` prints, for this test Hub's socket."""
+    return issue(hub.state_dir, hub.link.key, name, device_url=hub.link.device_url,
+                 port=hub.link.port, **kw)
+
+
 @pytest.fixture
 async def hub(tmp_path):
     hub = make_hub(tmp_path / "state")
@@ -106,7 +113,7 @@ def mcp(hub):
 
 async def paired(hub, name="phone", preset="assistant", kind="phone"):
     """A FakeDevice of `kind` paired as `name` that has sent one Heartbeat (caller closes it)."""
-    device = await FakeDevice(hub.link.new_pairing(name), kind=kind).connect()
+    device = await FakeDevice(pair_payload(hub, name), kind=kind).connect()
     kind, _ = await device.pair()
     assert kind == "pair_accept"
     await device.heartbeat(preset=preset)

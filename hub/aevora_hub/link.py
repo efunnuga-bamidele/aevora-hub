@@ -1,7 +1,7 @@
 """Device link: the WebSocket server devices dial out to (loopback; Tailscale serve publishes it).
 
-Pairing uses one-time codes from the admin page, each bound to the name the owner chose (phone,
-tablet, laptop). A Heartbeat is accepted only when signed by the paired key, within 60 s of the
+Pairing uses one-time codes from `aevora-hub pair` in the Hub host's shell (pairing.py), each
+bound to the name the owner chose (phone, tablet, laptop); this socket only redeems them. A Heartbeat is accepted only when signed by the paired key, within 60 s of the
 Hub clock, and with a seq above the last accepted one (persisted, so this holds across restarts).
 send_request signs an ActionRequest with the Hub key, waits until the request expires, and
 trusts the ActionResult only if the device's signature verifies.
@@ -10,6 +10,7 @@ import asyncio
 import secrets
 import time
 import uuid
+from pathlib import Path
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -17,9 +18,9 @@ from websockets.exceptions import ConnectionClosed
 from aevora_shared import guardian
 from aevora_shared import protocol as p
 
+from . import pairing
 from .config import LOOPBACK
 
-PAIRING_SECONDS = 600
 HEARTBEAT_SKEW = p.MAX_FUTURE_SKEW  # seconds a Heartbeat's issued_at may differ from the Hub clock
 MAX_FRAME = 16 * 1024 * 1024        # screenshots and files come back as one frame
 
@@ -55,11 +56,12 @@ class Link:
     def __init__(self, devices, key, audit, *, device_url="", port=0, clock=time.time,
                  lifetime=p.MAX_LIFETIME):
         self.devices, self.key, self.audit = devices, key, audit
+        self.state_dir = Path(devices.path).parent
         self.device_url, self.port, self.clock, self.lifetime = device_url, port, clock, lifetime
-        self.codes = {}    # pairing code -> (expires_at, name)
         self.links = {}    # name -> websocket
         self.pending = {}  # request id -> (name, websocket, Future)
         self.on_handoff_reply = None  # (name, HandoffReply) -> None; set by the Hub
+        self.on_disconnect = None     # name -> None, when a device's current link drops
         self.server = None
 
     # --- server ------------------------------------------------------------------------------
@@ -78,31 +80,25 @@ class Link:
         return name in self.links
 
     # --- pairing -----------------------------------------------------------------------------
-    def new_pairing(self, name, loopback=False):
-        """A one-time pairing payload for `name`. loopback=True is for the Hub host's own Agent,
-        which cannot reach the tailnet device URL from the same host: it dials this socket on
-        127.0.0.1 directly (the Agent accepts plain ws:// to loopback only)."""
-        code = secrets.token_urlsafe(12)
-        expires = int(self.clock()) + PAIRING_SECONDS
-        self.codes[code] = (expires, name)
-        local = f"ws://{LOOPBACK}:{self.port}"
-        payload = {"hub_url": local if loopback else (self.device_url or local),
-                   "hub_pubkey": p.public_b64(self.key), "pairing_code": code,
-                   "expires_at": expires}
-        p.validate(payload, "PairingPayload")
-        return payload
-
     def _pair(self, req):
         """The name the device is now paired under, or None."""
         if not p.verify(req, "PairRequest", req["device_pubkey"]):
             return None
-        expires, name = self.codes.pop(req["pairing_code"], (0, None))  # single use
-        if name is None or self.clock() >= expires:
+        entry = pairing.take(self.state_dir, req["pairing_code"], self.clock)  # single use
+        if entry is None:
+            return None
+        name = entry["name"]
+        if entry["kind"] and req["device_kind"] != entry["kind"]:
+            self.audit.log("pair", device=name, status="refused", reason="wrong_kind")
+            return None
+        replaced = self.devices.get(name) is not None
+        if replaced and not entry["replace"]:
+            self.audit.log("pair", device=name, status="refused", reason="name_taken")
             return None
         device_id = f"dev-{secrets.token_hex(8)}"
         self.devices.add(name, device_id, req["device_kind"], req["device_name"],
                          req["device_pubkey"], int(self.clock()))
-        self.audit.log("pair", device=name, status="done")
+        self.audit.log("pair", device=name, status="done", reason="replaced" if replaced else None)
         return name
 
     def _pair_accept(self, name):
@@ -161,6 +157,8 @@ class Link:
         finally:
             if name and self.links.get(name) is ws:
                 del self.links[name]
+                if self.on_disconnect:
+                    self.on_disconnect(name)
             self._fail_pending(ws, DeviceOffline(f"The {name} disconnected before answering. "
                                                  "Do not retry unless the user asks."))
 

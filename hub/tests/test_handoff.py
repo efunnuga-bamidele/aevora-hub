@@ -1,15 +1,13 @@
-"""Send to ChatGPT hand-off on the Hub: Ask me, the Full control gate, the encrypted log, and
-loopback pairing for the Hub host's own Agent."""
+"""Send to ChatGPT hand-off on the Hub: Ask me, the Full control gate and the encrypted
+log."""
 import asyncio
 import json
 import time
 
 import pytest
 from fastmcp import Client
-from starlette.testclient import TestClient
 
 from aevora_hub import cli, handoff, move, state
-from aevora_hub.admin import build_admin
 from aevora_hub.handoff import HandoffLog
 from aevora_hub.server import build_server
 from aevora_shared import protocol as p
@@ -379,28 +377,3 @@ def test_retention_purge(tmp_path):
     reopened = HandoffLog(tmp_path, clock=lambda: now[0])
     assert [r["prompt"] for r in reopened.rows()] == ["today"]
     reopened.close_db()
-
-
-# --- loopback pairing ------------------------------------------------------------------------
-async def test_loopback_pairing_payload(tmp_path):
-    hub = make_hub(tmp_path / "s")
-    hub.link.device_url = "wss://aevora-hub.example-tailnet.ts.net:8711"
-    await hub.link.start()
-    try:
-        assert hub.link.new_pairing("phone")["hub_url"].startswith("wss://")
-        payload = hub.link.new_pairing("tablet", loopback=True)
-        assert payload["hub_url"] == f"ws://127.0.0.1:{hub.link.port}"
-        p.validate(payload, "PairingPayload")
-        device = await FakeDevice(payload, kind="tablet").connect()
-        assert (await device.pair())[0] == "pair_accept"  # the device socket takes it unchanged
-        await device.ws.close()
-        page = TestClient(build_admin(hub, ["testserver"]))
-        assert "Pair this device (the Hub host itself)" in page.get("/").text
-        body = page.post("/pair", content="name=tablet&loopback=1",
-                         headers={"content-type": "application/x-www-form-urlencoded"}).text
-        assert f"ws://127.0.0.1:{hub.link.port}" in body
-        body = page.post("/pair", content="name=phone",
-                         headers={"content-type": "application/x-www-form-urlencoded"}).text
-        assert "wss://aevora-hub.example-tailnet.ts.net:8711" in body
-    finally:
-        await hub.link.stop()

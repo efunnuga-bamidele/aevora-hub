@@ -11,7 +11,7 @@ from aevora_shared import protocol as p
 from aevora_hub import link as linkmod
 from aevora_hub.link import DeviceOffline, DeviceTimeout, DeviceUnknown, UntrustedResult
 
-from conftest import FakeDevice, make_hub, paired, wait_for
+from conftest import FakeDevice, make_hub, pair_payload, paired, wait_for
 
 
 async def test_pair_heartbeat_and_round_trip(hub):
@@ -110,7 +110,7 @@ async def test_heartbeat_seq_persists_across_restart(tmp_path):
 
 
 async def test_pairing_code_single_use_and_bound_to_name(hub):
-    payload = hub.link.new_pairing("tablet")
+    payload = pair_payload(hub, "tablet")
     async with FakeDevice(payload, label="Tab S9 FE", kind="tablet") as first:
         assert (await first.pair())[0] == "pair_accept"
     async with FakeDevice(payload) as second:
@@ -120,7 +120,7 @@ async def test_pairing_code_single_use_and_bound_to_name(hub):
 
 
 async def test_browser_origin_refused(hub):
-    payload = hub.link.new_pairing("phone")
+    payload = pair_payload(hub, "phone")
     with pytest.raises(InvalidStatus):
         await FakeDevice(payload).connect(origin="https://evil.example")
 
