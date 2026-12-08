@@ -1,4 +1,5 @@
 """aevora-hub serve [--no-auth] | off | on | status | revoke | export FILE | import FILE [--replace]
+| handoff-log list|clear
 
 serve runs three loopback listeners in one process: MCP over streamable HTTP at /mcp (Funnel
 publishes it with the OAuth paths), the device WebSocket and the admin page (tailnet only via
@@ -107,6 +108,31 @@ def cmd_import(cfg, file, replace, prompt=None):
     print(import_steps(cfg))
 
 
+def cmd_handoff_log(cfg, action):
+    """List (decrypted here, on the Hub host) or clear the Send to ChatGPT log."""
+    from datetime import datetime
+
+    from .handoff import DAY_ZONE, HandoffLog
+    log = HandoffLog(cfg.state_dir)
+    try:
+        if action == "clear":
+            print(f"Cleared {log.clear()} hand-off log row(s).")
+            return
+        rows = log.rows()
+        if not rows:
+            print("The hand-off log is empty.")
+        for r in rows:
+            when = datetime.fromtimestamp(r["ts"], DAY_ZONE).strftime("%Y-%m-%d %H:%M")
+            outcome = (f"reply: {r['reply']}" if r["reply"] is not None else
+                       f"fell back: {r['fallback_reason']}" if r["fallback_reason"] else
+                       "no reply")
+            print(f"#{r['id']} {when} {r['device']} {r['mode']}"
+                  + (f" grant {r['grant_id']}" if r["grant_id"] else "")
+                  + f"\n  prompt: {r['prompt']}\n  {outcome}")
+    finally:
+        log.close_db()
+
+
 def build_hub(cfg):
     from .audit import Audit
     from .devices import Devices
@@ -146,6 +172,8 @@ async def serve(cfg, no_auth):
     servers = [_Server(uvicorn.Config(app, host=cfgmod.LOOPBACK, port=port, log_level="info"))
                for app, port in ((mcp_app, cfg.mcp_port), (admin_app, cfg.admin_port))]
     await hub.link.start()
+    from .handoff import purge_daily
+    purge = asyncio.create_task(purge_daily(hub.handoff.log))
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, lambda: [setattr(s, "should_exit", True) for s in servers])
@@ -154,6 +182,7 @@ async def serve(cfg, no_auth):
     try:
         await asyncio.gather(*(s.serve() for s in servers))
     finally:
+        purge.cancel()
         await hub.link.stop()
         hub.audit.close()
 
@@ -175,6 +204,8 @@ def main(argv=None):
     imp.add_argument("file")
     imp.add_argument("--replace", action="store_true",
                      help="the state folder is not empty: move it aside and load the bundle")
+    hlog = sub.add_parser("handoff-log", help="list (decrypted) or clear the Send to ChatGPT log")
+    hlog.add_argument("action", choices=["list", "clear"])
     args = parser.parse_args(argv)
 
     cfg = cfgmod.load()
@@ -185,6 +216,9 @@ def main(argv=None):
     if args.cmd == "export":
         cmd_export(cfg, args.file)
         return 0
+    if args.cmd == "handoff-log":
+        cmd_handoff_log(cfg, args.action)
+        return 0
     if args.cmd == "serve":
         if args.no_auth:
             check_no_auth(cfgmod.LOOPBACK, os.environ)
@@ -192,10 +226,13 @@ def main(argv=None):
         asyncio.run(serve(cfg, args.no_auth))
         return 0
     from .audit import Audit
+    from .handoff import void_grant
     audit = Audit(cfg.state_dir)
     if args.cmd in ("off", "on"):
         state.set_off(cfg.state_dir, args.cmd == "off")
         audit.log("kill", status=args.cmd)
+        if args.cmd == "off" and void_grant(cfg.state_dir):
+            audit.log("handoff_grant", status="ended", reason="hub_off")
         print(f"Aevora Hub is switched {args.cmd}")
     elif args.cmd == "status":
         reason = state.off_reason(cfg.state_dir)
@@ -204,6 +241,8 @@ def main(argv=None):
     elif args.cmd == "revoke":
         state.revoke_all(cfg.state_dir)
         audit.log("revoke", status="done")
+        if void_grant(cfg.state_dir):
+            audit.log("handoff_grant", status="ended", reason="revoked")
         print("Every connector token and session issued so far is void; sign in again in Claude.")
     audit.close()
     return 0

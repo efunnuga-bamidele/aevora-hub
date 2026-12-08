@@ -226,6 +226,19 @@ def test_tools_map_to_known_categories():
     assert g.TOOLS and set(g.TOOLS.values()) <= set(g.CATEGORIES)
 
 
+def test_chatgpt_handoff_tools():
+    """DESIGN section 12: Ask me puts the prompt in ChatGPT's box (OPEN + TYPE_TEXT; tier 3, so a
+    card in every preset that allows it); the Full control grant card is AI_HANDOFF, and a grant
+    request itself is never lifted to allow (only an active grant does that)."""
+    assert g.TOOLS["chatgpt_open"] == "type_text"
+    assert g.TOOLS["fullcontrol_grant"] == "ai_handoff"
+    for preset in g.PRESETS:
+        assert g.decide("type_text", preset, tool="chatgpt_open") in (g.ASK_FIRST, g.BLOCK)
+        assert g.decide("ai_handoff", preset, tool="fullcontrol_grant") in (g.ASK_FIRST, g.BLOCK)
+    assert g.decide("type_text", "assistant", tool="chatgpt_open",
+                    args={"prompt": "my password is hunter2"}) == g.BLOCK
+
+
 def test_floor_ids_are_known_categories():
     floors = g.FLOORS
     for key in ("always_block", "sensitive_app_block_except", "never_allow",
@@ -284,3 +297,10 @@ def test_card_number_in_text_still_blocked_for_phone_tools():
     card = "4111 1111 1111 1111"
     args = {"number": number, "text": f"my card is {card}"}
     assert g.decide("send", "assistant", args=args, tool="phone.sms") == "block"
+
+
+def test_redact_lines_hides_only_secret_lines():
+    from aevora_shared.guardian import redact_lines
+    text = "Plan for Tuesday\nYour code: 482913\nMeeting at 1430"
+    assert redact_lines(text) == "Plan for Tuesday\n[hidden]\nMeeting at 1430"
+    assert redact_lines("nothing secret here") == "nothing secret here"

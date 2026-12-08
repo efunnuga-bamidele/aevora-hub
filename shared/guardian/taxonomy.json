@@ -335,7 +335,9 @@
     "list_windows": "read_device",
     "focus_window": "open",
     "click": "tap",
-    "press_keys": "type_text"
+    "press_keys": "type_text",
+    "chatgpt_open": "type_text",
+    "fullcontrol_grant": "ai_handoff"
   },
   "screen_off_limits": {
     "origin": "hub",

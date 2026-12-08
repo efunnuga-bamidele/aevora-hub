@@ -26,6 +26,8 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from . import state
 from .audit import HEAD_FILE
+from .handoff import LOG_DB as HANDOFF_DB
+from .handoff import void_grant
 
 MAGIC = b"AEVHUB\x00"
 VERSION = 1
@@ -86,10 +88,24 @@ def _audit_snapshot(state_dir):
     return out
 
 
+def _db_snapshot(path):
+    """A SQLite file's bytes read while holding its write lock (no half-written transaction)."""
+    if not path.exists():
+        return {}
+    db = sqlite3.connect(path, timeout=10)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        data = path.read_bytes()
+        db.rollback()
+    finally:
+        db.close()
+    return {path.name: data}
+
+
 def pack(state_dir):
     """tar.gz bytes of state_dir: regular files and folders only, scratch files left out."""
     state_dir = Path(state_dir)
-    audit = _audit_snapshot(state_dir)
+    audit = _audit_snapshot(state_dir) | _db_snapshot(state_dir / HANDOFF_DB)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         def add(name, data):
@@ -110,7 +126,7 @@ def pack(state_dir):
             for f in sorted(files):
                 rel = (rel_root / f).as_posix()
                 path = Path(root) / f
-                if rel in (AUDIT_DB, HEAD_FILE) or f.endswith(SKIP_SUFFIXES) \
+                if rel in audit or f.endswith(SKIP_SUFFIXES) \
                         or path.is_symlink() or not path.is_file():
                     continue
                 add(rel, path.read_bytes())
@@ -158,6 +174,8 @@ def export_bundle(state_dir, out, passphrase, audit):
         raise BundleError(f"{state_dir} has no Hub key: nothing to export.")
     state.set_off(state_dir, True, MOVED)
     audit.log("kill", status="off", reason=MOVED)
+    if void_grant(state_dir):  # a Full control grant never moves with the Hub
+        audit.log("handoff_grant", status="ended", reason=MOVED)
     blob = encrypt(pack(state_dir), passphrase)
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as f:

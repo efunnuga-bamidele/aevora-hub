@@ -68,6 +68,11 @@ SAMPLES = {
                   "app_version": "0.1.0"},
     "PairAccept": {"device_id": "dev-test", "device_name": "POCO X7",
                    "device_pubkey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"},
+    "HandoffReply": {"handoff_id": "hand-0001-test", "device": "dev-test",
+                     "text": "Olá, here is the reply", "issued_at": 1_765_152_000},
+    "FullControlGrant": {"request_id": "req-0001-test", "device": "dev-test",
+                         "scope": "minutes:60", "issued_at": 1_765_152_000,
+                         "expires_at": 1_765_155_600, "daily_limit": 10},
 }
 
 

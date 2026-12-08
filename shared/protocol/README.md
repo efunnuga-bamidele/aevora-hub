@@ -6,7 +6,8 @@
 ## Signing
 
 Signed messages and their one signature field: ActionRequest `hub_sig`, ActionResult
-`device_sig`, Heartbeat `sig`, PairRequest `sig` (device key), PairAccept `hub_sig`.
+`device_sig`, Heartbeat `sig`, PairRequest `sig` (device key), PairAccept `hub_sig`,
+HandoffReply `sig` (device key), FullControlGrant `sig` (device key).
 PairingPayload (the QR) and Error are unsigned.
 
 - Algorithm: Ed25519 (RFC 8032, pure, no pre-hash) over the canonical bytes below.
@@ -92,5 +93,48 @@ stored from the PairRequest. The device checks `hub_sig` against the Hub key fro
 ## Socket frames
 
 Every frame is an Envelope `{"type": ..., "msg": {...}}`; `type` is one of `pair_request`,
-`pair_accept`, `heartbeat`, `action_request`, `action_result`, `error`. A new device sends
+`pair_accept`, `heartbeat`, `action_request`, `action_result`, `handoff_reply`, `error`. A new device sends
 `pair_request`; a paired device starts with a `heartbeat`, which identifies it on that connection.
+
+## Send to ChatGPT hand-off (DESIGN section 12)
+
+Two device tools, sent as ordinary ActionRequests, and one new device-to-Hub message.
+
+**`chatgpt_open`** (category `type_text`, so a card in every preset that allows it). Args
+`{"handoff_id": <messageId>, "prompt": <string>}`. The device opens the ChatGPT app with the
+prompt in the message box and shows "Prompt ready in ChatGPT, press Send" with a **Bring reply
+back** button; it never presses Send. It answers the ActionRequest as usual (`done` once the prompt
+is in the box, or `denied` and so on); `result` may be `{}`.
+
+**`handoff_reply`** (Envelope type) carries a **HandoffReply**, sent when the owner taps Bring
+reply back, on the connection the device is already identified on:
+
+```json
+{"handoff_id": "<from chatgpt_open args>", "device": "<this device's id>",
+ "text": "<latest reply, up to 100000 chars>", "issued_at": <unix seconds>, "sig": "<device key>"}
+```
+
+The Hub checks, in order: the device id is the one this connection is identified as; `sig`
+verifies with the paired key; `issued_at` is within 60 s of the Hub clock; `handoff_id` is waiting
+on this device (one reply each, so a replay is ignored); `text` passes the Guardian secret-text
+floor (`looks_secret`). A frame failing the schema (a missing `sig`, say) closes the connection
+like any invalid frame; any other refusal is logged and the message ignored, except secret-looking
+text, which ends that hand-off as refused. The Hub sends nothing back.
+
+**`fullcontrol_grant`** (category `ai_handoff`, tier 3: always a card). Args
+`{"scope": "task:<id>" | "minutes:15|60|120|240"}`. The card shows the OpenAI Terms of Use warning
+every time. If the owner approves, the ActionResult has status `done` and `result` is a
+**FullControlGrant**, signed on its own with the device key:
+
+```json
+{"request_id": "<the ActionRequest id>", "device": "<this device's id>", "scope": "minutes:60",
+ "issued_at": <unix seconds>, "expires_at": <at most issued_at + 4 h>, "daily_limit": 10,
+ "sig": "<device key>"}
+```
+
+The device may narrow the scope (any valid scope is accepted) and sets `daily_limit` from its own
+setting (default 10; Claude cannot change it). The Hub refuses a grant whose `sig`, `request_id` or
+`device` does not match, whose `issued_at` is more than 60 s off its clock, or whose `expires_at`
+is past or more than 4 h after `issued_at`; it re-verifies `sig` every time the grant is used. A
+grant ends at `expires_at`, when the device reports `kill`, and when the Hub is switched off,
+revoked or exported.
