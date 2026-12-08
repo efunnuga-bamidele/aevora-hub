@@ -104,9 +104,9 @@ def mcp(hub):
     return build_server(hub)  # auth=None: the test config has auth disabled
 
 
-async def paired(hub, name="phone", preset="assistant"):
-    """A FakeDevice paired as `name` that has sent one Heartbeat (caller closes it)."""
-    device = await FakeDevice(hub.link.new_pairing(name)).connect()
+async def paired(hub, name="phone", preset="assistant", kind="phone"):
+    """A FakeDevice of `kind` paired as `name` that has sent one Heartbeat (caller closes it)."""
+    device = await FakeDevice(hub.link.new_pairing(name), kind=kind).connect()
     kind, _ = await device.pair()
     assert kind == "pair_accept"
     await device.heartbeat(preset=preset)
