@@ -33,15 +33,23 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.aevora.agent.AgentApplication
 import org.aevora.agent.guardian.ApprovalCard
 import org.aevora.agent.guardian.ApproveGate
 import org.aevora.agent.guardian.ArgLine
 import org.aevora.agent.guardian.CardMode
+import org.aevora.agent.guardian.FullControlCard
 import org.aevora.agent.guardian.LockedCardView
 import org.aevora.agent.link.Approvals
 import org.aevora.agent.link.Clock
@@ -57,7 +65,8 @@ import org.aevora.agent.link.Clock
  * Against tapjacking: other apps' overlay windows are hidden while the card is up, Approve drops
  * touches that pass through another window, and [ApproveGate] keeps Approve greyed out for 1.5 s
  * after any card's details appear and approves only the card that was shown when the finger went
- * down.
+ * down. The Full control grant card ([FullControlBody]) uses the same lock checks, Approve button
+ * and gate; only its body differs.
  */
 class ApprovalActivity : ComponentActivity() {
     private val app get() = application as AgentApplication
@@ -68,6 +77,8 @@ class ApprovalActivity : ComponentActivity() {
     private var locked by mutableStateOf(true)
     private var screenOff by mutableStateOf(false)
     private val gate = ApproveGate { SystemClock.uptimeMillis() }
+    /** One thread, in order: daily-limit writes, then approvals. */
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor()
 
     private val screenEvents = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -120,6 +131,7 @@ class ApprovalActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        worker.shutdown() // queued work still runs
         unregisterReceiver(screenEvents)
         super.onDestroy()
     }
@@ -168,7 +180,7 @@ class ApprovalActivity : ComponentActivity() {
             message = "Unlock the device to approve."
             return
         }
-        answer { app.approvals.approve(requestId) }
+        answer(on = worker) { app.approvals.approve(requestId) }
     }
 
     private fun deny(requestId: String) = answer { app.approvals.deny(requestId) }
@@ -199,11 +211,14 @@ class ApprovalActivity : ComponentActivity() {
         if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) message = gate.obscured()
     }
 
-    /** Answers off the main thread (the action may run straight after an approval). */
-    private fun answer(block: () -> Boolean) {
-        Thread {
+    /**
+     * Answers off the main thread (the action may run straight after an approval). Approvals run
+     * on [worker], after any daily-limit change the owner made on a Full control card.
+     */
+    private fun answer(on: Executor = Executor { Thread(it).start() }, block: () -> Boolean) {
+        on.execute {
             if (!block()) runOnUiThread { message = "Not approved: unlock the device and try again, or the card has expired." }
-        }.start()
+        }
     }
 
     @Composable
@@ -229,16 +244,21 @@ class ApprovalActivity : ComponentActivity() {
             CardMode.LOCKED -> return LockedScreen(card.locked(Build.MODEL), now)
             CardMode.OPEN -> Unit
         }
+        val fullControl = card.fullControl
         Column(
             Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Approve this action?", style = MaterialTheme.typography.headlineSmall)
-            Text(card.action, style = MaterialTheme.typography.titleLarge)
-            card.target?.let { Text("To / on: $it", style = MaterialTheme.typography.titleMedium) }
-            card.detail?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
-            Text("${card.category}, tier ${card.tier}", style = MaterialTheme.typography.bodyMedium)
-            card.args.forEach { ArgRow(it) }
+            if (fullControl != null) {
+                FullControlBody(card, fullControl)
+            } else {
+                Text("Approve this action?", style = MaterialTheme.typography.headlineSmall)
+                Text(card.action, style = MaterialTheme.typography.titleLarge)
+                card.target?.let { Text("To / on: $it", style = MaterialTheme.typography.titleMedium) }
+                card.detail?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                Text("${card.category}, tier ${card.tier}", style = MaterialTheme.typography.bodyMedium)
+                card.args.forEach { ArgRow(it) }
+            }
             Text(
                 "If you do not answer, this is denied in ${(card.deadline - now).coerceAtLeast(0)} s.",
                 style = MaterialTheme.typography.bodySmall,
@@ -268,6 +288,35 @@ class ApprovalActivity : ComponentActivity() {
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
+    }
+
+    /**
+     * The Full control grant card's body, in place of the ordinary one: its lines (the OpenAI
+     * Terms of Use warning in bold, every time, then the scope), and the daily auto-send limit
+     * stepper, the only place that limit can be changed. Approve and Deny are the ordinary card's.
+     */
+    @Composable
+    private fun FullControlBody(card: ApprovalCard, fullControl: FullControlCard) {
+        var limit by remember { mutableStateOf<Int?>(null) }
+        LaunchedEffect(Unit) { limit = withContext(Dispatchers.IO) { app.store.fullControlDailyLimit } }
+        Text("Give Aevora Full control of ChatGPT?", style = MaterialTheme.typography.headlineSmall)
+        Text("For: ${fullControl.scopeText}", style = MaterialTheme.typography.titleLarge)
+        fullControl.lines.forEach {
+            Text(it.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (it.bold) FontWeight.Bold else null)
+        }
+        Text("Daily auto-send limit", style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val current = limit
+            fun change(delta: Int) {
+                val next = FullControlCard.step(current ?: return, delta)
+                limit = next
+                worker.execute { app.store.fullControlDailyLimit = next } // in order, before any Approve
+            }
+            OutlinedButton(onClick = { change(-1) }, enabled = current != null && current > FullControlCard.DAILY_LIMIT_MIN) { Text("\u2212") }
+            Text(current?.let { "$it sends a day" } ?: "\u2026", style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(onClick = { change(1) }, enabled = current != null && current < FullControlCard.DAILY_LIMIT_MAX) { Text("+") }
+        }
+        Text("${card.category}, tier ${card.tier}", style = MaterialTheme.typography.bodyMedium)
     }
 
     /** A message with Close, e.g. after a card was refused for want of a screen lock. */

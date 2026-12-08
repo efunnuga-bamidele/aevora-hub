@@ -13,3 +13,12 @@ def test_parity_fixture_covers_the_full_matrix():
     combos = {(d["preset"], d["category"]) for d in data["decisions"]}
     assert combos == {(p, c) for p in gen.g.PRESETS for c in gen.g.CATEGORIES}
     assert {d["decision"] for d in data["decisions"]} == set(gen.g.TAXONOMY["decisions"])
+
+
+def test_handoff_vectors_verify_with_the_reference():
+    data = gen.build()
+    kinds = [v["kind"] for v in data["handoff_vectors"]]
+    assert set(kinds) == {"HandoffReply", "FullControlGrant"}
+    for v in data["handoff_vectors"]:
+        assert gen.p.verify(v["signed"], v["kind"], v["public"])
+        assert gen.p.canonical(v["message"]).decode("utf-8") == v["canonical"]

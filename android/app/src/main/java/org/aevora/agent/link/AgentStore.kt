@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import org.aevora.agent.guardian.FullControlCard
 
 /** What pairing stored: the Hub to dial, the Hub key to trust, and our id there. */
 data class HubPairing(val hubUrl: String, val hubPubkey: String, val deviceId: String)
@@ -67,6 +68,16 @@ class AgentStore(private val kv: KeyValueStore) {
         @Synchronized get() = kv.getString(SHARE_TREE)
         @Synchronized set(value) = if (value == null) kv.remove(listOf(SHARE_TREE)) else kv.putString(SHARE_TREE, value)
 
+    /**
+     * Full control's daily auto-send limit (DESIGN section 12), changed only on the grant card;
+     * kept within [FullControlCard.DAILY_LIMIT_MIN]..[FullControlCard.DAILY_LIMIT_MAX]. Kept across unpairing.
+     */
+    var fullControlDailyLimit: Int
+        @Synchronized get() = (kv.getLong(FULL_CONTROL_DAILY_LIMIT) ?: FullControlCard.DAILY_LIMIT_DEFAULT.toLong())
+            .coerceIn(FullControlCard.DAILY_LIMIT_MIN.toLong(), FullControlCard.DAILY_LIMIT_MAX.toLong()).toInt()
+        @Synchronized set(value) =
+            kv.putLong(FULL_CONTROL_DAILY_LIMIT, value.coerceIn(FullControlCard.DAILY_LIMIT_MIN, FullControlCard.DAILY_LIMIT_MAX).toLong())
+
     /** When the link last started (Unix seconds): ActionRequests issued before it are refused. */
     var linkStartedAt: Long?
         @Synchronized get() = kv.getLong(LINK_STARTED_AT)
@@ -91,5 +102,6 @@ class AgentStore(private val kv: KeyValueStore) {
         const val PICKLIST = "sensitive_app_picklist"
         const val PICKLIST_SEEN = "sensitive_app_picklist_seen"
         const val SHARE_TREE = "share_tree_uri"
+        const val FULL_CONTROL_DAILY_LIMIT = "full_control_daily_limit"
     }
 }

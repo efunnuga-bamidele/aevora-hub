@@ -26,6 +26,21 @@ VECTOR_MESSAGE = {
     "issued_at": 1765152000, "expires_at": 1765152120,
 }
 
+# TEST ONLY: RFC 8032 section 7.1 TEST 2 seed, public by design; stands in for a device key.
+DEVICE_SEED_HEX = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+# Device-signed hand-off messages (DESIGN section 12); the Kotlin side builds them from its own
+# classes and must reach the same canonical bytes and signatures.
+HANDOFF_MESSAGES = [
+    ("HandoffReply", {"handoff_id": "0123456789abcdef0123456789abcdef", "device": "dev-test",
+                      "text": "Olá \"Claude\"\n\tline two 😀 / end", "issued_at": 1765152000}),
+    ("FullControlGrant", {"request_id": "req-0003-test", "device": "dev-test",
+                          "scope": "minutes:60", "issued_at": 1765152000,
+                          "expires_at": 1765155600, "daily_limit": 10}),
+    ("FullControlGrant", {"request_id": "req-0004-test", "device": "dev-test",
+                          "scope": "task:task_42-a", "issued_at": 1765152000,
+                          "expires_at": 1765166400, "daily_limit": 0}),
+]
+
 # (name, message, signature field or None). Each must survive a JSON round trip unchanged.
 CANONICAL_CASES = [
     ("empty", {}, None),
@@ -172,6 +187,16 @@ def build():
         "canonical": p.canonical(signed, "hub_sig").decode("utf-8"), "signed": signed,
     }
 
+    device_key = p.key_from_seed(bytes.fromhex(DEVICE_SEED_HEX))
+    handoff = []
+    for kind, msg in HANDOFF_MESSAGES:
+        p.validate({**msg, "sig": "x" * 86}, kind)
+        signed = p.sign(msg, kind, device_key)
+        p.validate(signed, kind)
+        handoff.append({"kind": kind, "seed_hex": DEVICE_SEED_HEX, "public": p.public_b64(device_key),
+                        "sig_field": "sig", "message": msg,
+                        "canonical": p.canonical(signed, "sig").decode("utf-8"), "signed": signed})
+
     canonical = []
     for name, msg, field in CANONICAL_CASES:
         assert json.loads(json.dumps(msg)) == msg, name
@@ -216,6 +241,7 @@ def build():
     return {
         "generated_by": "tools/gen_parity_fixtures.py; do not edit by hand",
         "signature_vector": vector,
+        "handoff_vectors": handoff,
         "canonical": canonical,
         "canonical_refused": refused,
         "sensitive_apps": [{"app": a, "sensitive": g.is_sensitive_app(a)} for a in APP_CASES],

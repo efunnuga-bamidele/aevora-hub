@@ -17,6 +17,7 @@ import org.aevora.agent.guardian.Grants
 import org.aevora.agent.guardian.Guardian
 import org.aevora.agent.link.AgentStore
 import org.aevora.agent.link.Approvals
+import org.aevora.agent.link.ChatGptHandoff
 import org.aevora.agent.link.Clock
 import org.aevora.agent.link.ExecutorScheduler
 import org.aevora.agent.link.FilesTool
@@ -27,10 +28,13 @@ import org.aevora.agent.link.NotificationsTool
 import org.aevora.agent.link.Pairing
 import org.aevora.agent.link.ScreenTools
 import org.aevora.agent.link.SchemaRules
+import org.aevora.agent.service.AgentService
 import org.aevora.agent.service.AndroidAppLauncher
+import org.aevora.agent.service.AndroidChatGptApp
 import org.aevora.agent.service.AndroidNotificationSource
 import org.aevora.agent.service.AndroidScreenPort
 import org.aevora.agent.ui.ApprovalNotifier
+import org.aevora.agent.ui.HandoffNotifier
 
 /** Process-wide singletons. The Keystore and DataStore are touched lazily, off the main thread. */
 class AgentApplication : Application() {
@@ -57,7 +61,15 @@ class AgentApplication : Application() {
     private val linkCloser: Executor by lazy {
         Executors.newSingleThreadExecutor { r -> Thread(r, "agent-link-close").apply { isDaemon = true } }
     }
-    val killSwitch by lazy { KillSwitch(store, approvals, linkCloser) }
+    val killSwitch by lazy { KillSwitch(store, approvals, linkCloser) { handoff.endGrant() } }
+
+    /** The ChatGPT hand-off: placed prompts waiting for Bring back, and the Full control grant. */
+    val handoff: ChatGptHandoff by lazy {
+        ChatGptHandoff(
+            store, Clock.SYSTEM, AndroidChatGptApp(this),
+            HandoffNotifier(this, { handoff.activeGrant()?.expiresAt }) { AgentService.refresh(this) },
+        )
+    }
 
     /** The running service's link, so the kill switch can stop it (AgentControl.kill). */
     @Volatile

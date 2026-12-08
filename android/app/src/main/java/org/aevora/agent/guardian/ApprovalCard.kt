@@ -29,6 +29,8 @@ data class ApprovalCard(
     /** Unix second after which the card is answered "denied" by itself. */
     val deadline: Long,
     val detail: String? = null,
+    /** Set for `fullcontrol_grant`: the special card replaces the ordinary body. */
+    val fullControl: FullControlCard? = null,
 ) {
     /** The lock-screen view: no action, target, args or detail. */
     fun locked(device: String): LockedCardView = LockedCardView(requestId, deadline, lockedTitle(device))
@@ -55,6 +57,8 @@ data class ApprovalCard(
             "put_file" to "Put a file in the Aevora Share folder",
             "reply_notification" to "Send a reply to a notification",
             "delete_file" to "Delete a file",
+            "chatgpt_open" to "Put this prompt in ChatGPT (you press Send)",
+            FullControlCard.TOOL to "Give Aevora Full control of ChatGPT",
         )
 
         /** Arg names that say who or what the action is aimed at, most specific first. */
@@ -72,6 +76,7 @@ data class ApprovalCard(
             return ApprovalCard(
                 req.id, action ?: ACTIONS[req.tool] ?: "Run ${req.tool}", target, req.category.uppercase(),
                 guardian.tier(req.category), lines, deadline, detail,
+                if (req.tool == FullControlCard.TOOL) (req.args["scope"] as? JsonPrimitive)?.takeIf { it.isString }?.let { FullControlCard.of(it.content) } else null,
             )
         }
 
