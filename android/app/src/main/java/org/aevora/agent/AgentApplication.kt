@@ -33,11 +33,11 @@ class AgentApplication : Application() {
     val appVersion: String by lazy { packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown" }
 
     /** Approval cards and grants live as long as the process; the kill switch voids them. */
-    val approvals by lazy {
+    val approvals: Approvals by lazy {
         Approvals(guardian, Grants(KeystoreGrantKey(), Clock.SYSTEM::now), ExecutorScheduler(), Clock.SYSTEM, AndroidDeviceLock(this))
             .also { it.onChange = { approvalNotifier.changed() } }
     }
-    val approvalNotifier by lazy { ApprovalNotifier(this) { approvals.current() } }
+    val approvalNotifier: ApprovalNotifier by lazy { ApprovalNotifier(this) { approvals.current() } }
     val notifications by lazy { NotificationsTool(guardian, AndroidNotificationSource(this)) }
     val audit by lazy { FileAuditLog(File(filesDir, "audit.log")) }
 
