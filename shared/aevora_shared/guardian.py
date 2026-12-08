@@ -80,9 +80,16 @@ def looks_secret(text):
 
 
 def redact_lines(text, mark="[hidden]"):
-    """Text with every line that looks secret replaced by mark. For long free text (a ChatGPT
-    reply) where refusing the whole text over one line would lose the rest."""
-    return "\n".join(mark if looks_secret(line) else line for line in text.split("\n"))
+    """Text with every line that looks secret replaced by mark, and both lines of any adjacent
+    pair that looks secret only when read together (a "password:" line and its value below).
+    For long free text (a ChatGPT reply) where refusing the whole text over one line would lose
+    the rest."""
+    lines = text.split("\n")
+    hide = [looks_secret(line) for line in lines]
+    for i in range(len(lines) - 1):
+        if not (hide[i] or hide[i + 1]) and looks_secret_joined(lines[i], lines[i + 1]):
+            hide[i] = hide[i + 1] = True
+    return "\n".join(mark if hidden else line for line, hidden in zip(lines, hide))
 
 
 def looks_secret_joined(*parts):

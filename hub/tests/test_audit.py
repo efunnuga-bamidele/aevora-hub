@@ -59,3 +59,16 @@ def test_deleted_head_file_detected(tmp_path):
 
 def test_empty_log_without_head_verifies(tmp_path):
     assert Audit(tmp_path).verify_chain()
+
+
+def test_parallel_logs_from_threads_and_a_second_process_keep_the_chain(tmp_path):
+    """The server's worker threads and the CLI (its own connection) append at once."""
+    from concurrent.futures import ThreadPoolExecutor
+    server, cli = Audit(tmp_path), Audit(tmp_path)
+    with ThreadPoolExecutor(16) as pool:
+        list(pool.map(lambda i: (server if i % 3 else cli).log("tool_call", reason=str(i)),
+                      range(200)))
+    assert len(server.recent(500)) == 200
+    assert server.verify_chain() and cli.verify_chain()
+    server.close()
+    cli.close()
