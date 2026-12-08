@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Lets your own Aevora Hub read the text on this screen and open apps, tap, scroll, go back or home, and type, only when you ask through the Hub. Actions that need your approval show a card on this device first. It never reads or acts while a banking, wallet, password or authenticator app is open, never reads password fields, and keeps nothing it reads.</string>
+</resources>

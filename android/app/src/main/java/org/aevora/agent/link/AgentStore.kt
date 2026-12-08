@@ -1,0 +1,107 @@
+package org.aevora.agent.link
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import org.aevora.agent.guardian.FullControlCard
+
+/** What pairing stored: the Hub to dial, the Hub key to trust, and our id there. */
+data class HubPairing(val hubUrl: String, val hubPubkey: String, val deviceId: String)
+
+/** The agent's persisted state, over any [KeyValueStore]. */
+class AgentStore(private val kv: KeyValueStore) {
+    val pairing: HubPairing?
+        @Synchronized get() {
+            val url = kv.getString(HUB_URL) ?: return null
+            val key = kv.getString(HUB_PUBKEY) ?: return null
+            val id = kv.getString(DEVICE_ID) ?: return null
+            return HubPairing(url, key, id)
+        }
+
+    @Synchronized
+    fun savePairing(p: HubPairing) {
+        kv.putString(HUB_URL, p.hubUrl)
+        kv.putString(HUB_PUBKEY, p.hubPubkey)
+        kv.putString(DEVICE_ID, p.deviceId)
+    }
+
+    /** Unpair: forget the Hub. The heartbeat counter is kept, so seq never goes backwards. */
+    @Synchronized
+    fun clearPairing() = kv.remove(listOf(HUB_URL, HUB_PUBKEY, DEVICE_ID))
+
+    /** Kill switch: while true the agent does not connect or start. */
+    var kill: Boolean
+        @Synchronized get() = kv.getBoolean(KILL) ?: false
+        @Synchronized set(value) = kv.putBoolean(KILL, value)
+
+    /** Guardian preset id; null means the taxonomy default. */
+    var preset: String?
+        @Synchronized get() = kv.getString(PRESET)
+        @Synchronized set(value) = if (value == null) kv.remove(listOf(PRESET)) else kv.putString(PRESET, value)
+
+    @Volatile
+    private var picklistCache: Set<String>? = null
+
+    /**
+     * Package names the owner ticked as banking or payment apps on this device. Guardian treats
+     * them as sensitive apps, on top of the taxonomy heuristic. Kept across unpairing.
+     */
+    var picklist: Set<String>
+        @Synchronized get() = picklistCache ?: (
+            kv.getString(PICKLIST)?.let { text -> Json.parseToJsonElement(text).jsonArray.map { it.jsonPrimitive.content }.toSet() }
+                ?: emptySet()
+            ).also { picklistCache = it }
+        @Synchronized set(value) {
+            kv.putString(PICKLIST, JsonArray(value.sorted().map { JsonPrimitive(it) }).toString())
+            picklistCache = value.toSet()
+        }
+
+    /** True once the owner has been through the banking-apps screen. */
+    var picklistSeen: Boolean
+        @Synchronized get() = kv.getBoolean(PICKLIST_SEEN) ?: false
+        @Synchronized set(value) = kv.putBoolean(PICKLIST_SEEN, value)
+
+    /** The Aevora Share folder's tree URI (Storage Access Framework), or null. Kept across unpairing. */
+    var shareTree: String?
+        @Synchronized get() = kv.getString(SHARE_TREE)
+        @Synchronized set(value) = if (value == null) kv.remove(listOf(SHARE_TREE)) else kv.putString(SHARE_TREE, value)
+
+    /**
+     * Full control's daily auto-send limit (DESIGN section 12), changed only on the grant card;
+     * kept within [FullControlCard.DAILY_LIMIT_MIN]..[FullControlCard.DAILY_LIMIT_MAX]. Kept across unpairing.
+     */
+    var fullControlDailyLimit: Int
+        @Synchronized get() = (kv.getLong(FULL_CONTROL_DAILY_LIMIT) ?: FullControlCard.DAILY_LIMIT_DEFAULT.toLong())
+            .coerceIn(FullControlCard.DAILY_LIMIT_MIN.toLong(), FullControlCard.DAILY_LIMIT_MAX.toLong()).toInt()
+        @Synchronized set(value) =
+            kv.putLong(FULL_CONTROL_DAILY_LIMIT, value.coerceIn(FullControlCard.DAILY_LIMIT_MIN, FullControlCard.DAILY_LIMIT_MAX).toLong())
+
+    /** When the link last started (Unix seconds): ActionRequests issued before it are refused. */
+    var linkStartedAt: Long?
+        @Synchronized get() = kv.getLong(LINK_STARTED_AT)
+        @Synchronized set(value) = if (value == null) kv.remove(listOf(LINK_STARTED_AT)) else kv.putLong(LINK_STARTED_AT, value)
+
+    /** The next Heartbeat seq, persisted before it is used so a restart never repeats one. */
+    @Synchronized
+    fun nextSeq(): Long {
+        val next = (kv.getLong(SEQ) ?: -1L) + 1
+        kv.putLong(SEQ, next)
+        return next
+    }
+
+    companion object {
+        const val HUB_URL = "hub_url"
+        const val HUB_PUBKEY = "hub_pubkey"
+        const val DEVICE_ID = "device_id"
+        const val KILL = "kill"
+        const val PRESET = "preset"
+        const val SEQ = "heartbeat_seq"
+        const val LINK_STARTED_AT = "link_started_at"
+        const val PICKLIST = "sensitive_app_picklist"
+        const val PICKLIST_SEEN = "sensitive_app_picklist_seen"
+        const val SHARE_TREE = "share_tree_uri"
+        const val FULL_CONTROL_DAILY_LIMIT = "full_control_daily_limit"
+    }
+}

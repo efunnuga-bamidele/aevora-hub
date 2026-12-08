@@ -1,0 +1,91 @@
+name: android
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - "shared/**"
+      - "tools/fakehub/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "shared/**"
+      - "tools/fakehub/**"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      # The end-to-end test (FakeHubE2ETest) pairs with this hub over loopback ws://, heartbeats,
+      # and answers the scripted device_status request; the hub records whether it verified.
+      - name: Start the fake hub (loopback, scripted)
+        working-directory: .
+        run: |
+          pip install --quiet .
+          mkdir -p .scratch
+          printf 'device_status {}\n' > .scratch/fakehub-ci-script.txt
+          nohup python tools/fakehub/fakehub.py --port 8765 --state-dir .scratch/fakehub-ci \
+            --script .scratch/fakehub-ci-script.txt > .scratch/fakehub-ci.log 2>&1 &
+          for i in $(seq 30); do test -f .scratch/fakehub-ci/pairing.json && exit 0; sleep 1; done
+          cat .scratch/fakehub-ci.log; exit 1
+
+      - name: Unit tests and debug APK
+        env:
+          AEVORA_FAKEHUB_URL: ws://127.0.0.1:8765
+          AEVORA_FAKEHUB_STATE: ${{ github.workspace }}/.scratch/fakehub-ci
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Fake hub log
+        if: always()
+        working-directory: .
+        run: cat .scratch/fakehub-ci.log .scratch/fakehub-ci/results.jsonl || true
+
+      - name: Shared files are packaged as assets
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$apk" | grep -E 'assets/(taxonomy|schema)\.json'
+          test "$(unzip -l "$apk" | grep -cE 'assets/(taxonomy|schema)\.json')" -eq 2
+
+      - name: Debug APK checksum
+        run: |
+          sum=$(sha256sum app/build/outputs/apk/debug/app-debug.apk | cut -d' ' -f1)
+          echo "SHA-256 $sum"
+          printf '### Debug APK\n\nArtifact `aevora-agent-debug`, `app-debug.apk` SHA-256:\n\n`%s`\n' "$sum" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aevora-agent-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-test-reports
+          path: |
+            android/app/build/reports/tests/
+            android/app/build/test-results/
+          if-no-files-found: ignore

@@ -1,0 +1,374 @@
+{
+  "version": 1,
+  "source": "aevora_ desktop/shell/runtime/echo/echo_core/guardian.py (check with tools/sync_taxonomy.py)",
+  "decisions": [
+    "allow",
+    "ask_first",
+    "block"
+  ],
+  "tiers": {
+    "0": "harmless",
+    "5": "never automated"
+  },
+  "categories": [
+    {
+      "name": "COMPUTE",
+      "id": "compute",
+      "tier": 0,
+      "origin": "echo"
+    },
+    {
+      "name": "READ_MEMORY",
+      "id": "read_memory",
+      "tier": 1,
+      "origin": "echo"
+    },
+    {
+      "name": "OPEN",
+      "id": "open",
+      "tier": 1,
+      "origin": "echo"
+    },
+    {
+      "name": "DRAFT",
+      "id": "draft",
+      "tier": 1,
+      "origin": "echo"
+    },
+    {
+      "name": "CREATE_EVENT",
+      "id": "create_event",
+      "tier": 2,
+      "origin": "echo"
+    },
+    {
+      "name": "WRITE_MEMORY",
+      "id": "write_memory",
+      "tier": 2,
+      "origin": "echo"
+    },
+    {
+      "name": "RUN_ROUTINE",
+      "id": "run_routine",
+      "tier": 2,
+      "origin": "echo"
+    },
+    {
+      "name": "WEB",
+      "id": "web",
+      "tier": 2,
+      "origin": "echo"
+    },
+    {
+      "name": "TAP",
+      "id": "tap",
+      "tier": 3,
+      "origin": "echo"
+    },
+    {
+      "name": "TYPE_TEXT",
+      "id": "type_text",
+      "tier": 3,
+      "origin": "echo"
+    },
+    {
+      "name": "SEND",
+      "id": "send",
+      "tier": 3,
+      "origin": "echo"
+    },
+    {
+      "name": "POST",
+      "id": "post",
+      "tier": 3,
+      "origin": "echo"
+    },
+    {
+      "name": "SHARE",
+      "id": "share",
+      "tier": 3,
+      "origin": "echo"
+    },
+    {
+      "name": "CALL",
+      "id": "call",
+      "tier": 3,
+      "origin": "echo"
+    },
+    {
+      "name": "CHANGE_SETTING",
+      "id": "change_setting",
+      "tier": 4,
+      "origin": "echo"
+    },
+    {
+      "name": "INSTALL",
+      "id": "install",
+      "tier": 4,
+      "origin": "echo"
+    },
+    {
+      "name": "LOCATION_SHARE",
+      "id": "location_share",
+      "tier": 4,
+      "origin": "echo"
+    },
+    {
+      "name": "DELETE",
+      "id": "delete",
+      "tier": 4,
+      "origin": "echo"
+    },
+    {
+      "name": "PURCHASE",
+      "id": "purchase",
+      "tier": 5,
+      "origin": "echo"
+    },
+    {
+      "name": "READ_DEVICE",
+      "id": "read_device",
+      "tier": 1,
+      "origin": "hub",
+      "description": "Read from the device: notifications, screen text, screenshots, listing files."
+    },
+    {
+      "name": "FILE_WRITE",
+      "id": "file_write",
+      "tier": 2,
+      "origin": "hub",
+      "description": "Put a file in the Aevora Share folder."
+    },
+    {
+      "name": "AI_HANDOFF",
+      "id": "ai_handoff",
+      "tier": 3,
+      "origin": "hub",
+      "description": "ChatGPT hand-off (DESIGN section 12)."
+    }
+  ],
+  "preset_rule": "allow if tier <= allow_max_tier or category in allow; else ask_first if category in ask; else otherwise",
+  "presets": [
+    {
+      "id": "conversation",
+      "name": "Conversation",
+      "description": "ECHO only talks and works out sums. No actions.",
+      "advanced": false,
+      "rule": {
+        "allow_max_tier": 0,
+        "allow": [],
+        "ask": [],
+        "otherwise": "block"
+      }
+    },
+    {
+      "id": "observer",
+      "name": "Observer",
+      "description": "ECHO may ask to read what you saved. Nothing else.",
+      "advanced": false,
+      "rule": {
+        "allow_max_tier": 0,
+        "allow": [],
+        "ask": [
+          "read_memory"
+        ],
+        "otherwise": "block"
+      }
+    },
+    {
+      "id": "assistant",
+      "name": "Assistant",
+      "description": "ECHO prepares timers, drafts and hand-offs; you approve each one.",
+      "advanced": false,
+      "rule": {
+        "allow_max_tier": 0,
+        "allow": [],
+        "ask": [],
+        "otherwise": "ask_first"
+      }
+    },
+    {
+      "id": "operator",
+      "name": "Operator",
+      "description": "ECHO may open apps and draft without asking. Needs the advanced setting.",
+      "advanced": true,
+      "rule": {
+        "allow_max_tier": 1,
+        "allow": [
+          "tap",
+          "type_text"
+        ],
+        "ask": [],
+        "otherwise": "ask_first"
+      }
+    },
+    {
+      "id": "autopilot",
+      "name": "Autopilot",
+      "description": "Timers, events and routines run without asking. Needs the advanced setting.",
+      "advanced": true,
+      "rule": {
+        "allow_max_tier": 2,
+        "allow": [],
+        "ask": [],
+        "otherwise": "ask_first"
+      }
+    }
+  ],
+  "default_preset": "assistant",
+  "floors": {
+    "order": "always_block, sensitive_app, secret_args, preset rule, ask_at_or_above_tier, never_allow, ask_unless_handoff_grant",
+    "always_block": [
+      "purchase",
+      "change_setting",
+      "install"
+    ],
+    "sensitive_app_block_except": [
+      "compute"
+    ],
+    "secret_args_block": true,
+    "ask_at_or_above_tier": 3,
+    "ask_at_or_above_tier_reason": "Actions others can see are always reviewed.",
+    "ask_at_or_above_tier_note": "Lowers allow to ask_first for any category at or above this tier, after the preset rule. The one exception is ai_handoff with an active Full-control grant: the grant is the explicit on-device approval, so ask_unless_handoff_grant (applied after this floor) still returns allow.",
+    "never_allow": [
+      "send",
+      "post",
+      "share",
+      "call"
+    ],
+    "ask_unless_handoff_grant": [
+      "ai_handoff"
+    ]
+  },
+  "sensitive_apps": {
+    "ids": [
+      "1password",
+      "bitwarden",
+      "com.authy.Authy",
+      "com.bitwarden.desktop",
+      "com.onepassword.OnePassword",
+      "kwalletmanager5-kwalletd",
+      "me.proton.Pass",
+      "org.gnome.World.Secrets",
+      "org.gnome.seahorse.Application",
+      "org.kde.ksecretd",
+      "org.kde.ksshaskpass",
+      "org.kde.kwalletd",
+      "org.kde.kwalletmanager",
+      "org.kde.kwalletmanager5",
+      "org.kde.polkit-kde-authentication-agent-1",
+      "org.kde.secretprompter",
+      "org.keepassxc.KeePassXC",
+      "proton-pass"
+    ],
+    "name_pattern": {
+      "pattern": "bank|wallet|(?<![a-z])pay|authenticator|password|passwd|vault|keepass|bitwarden|1password|secret|askpass|polkit|seahorse",
+      "ignore_case": true
+    },
+    "security_settings_pattern": {
+      "pattern": "^kcm_(users|screenlocker|firewall|app-permissions|plasmalogin|sddm|kwallet\\w*|kaccounts|krdpserver|fingerprint|polkit\\w*|secureboot)$",
+      "ignore_case": true
+    }
+  },
+  "secret_text": {
+    "destination_args": {
+      "phone.sms": [
+        "number"
+      ],
+      "phone.call": [
+        "number"
+      ]
+    },
+    "destination_args_note": "Argument keys holding a phone number being texted or called: a destination, not a secret. 13-15 digit international numbers pass the card Luhn check about one time in ten. Other arguments (the message text) are still checked.",
+    "card_shape": {
+      "pattern": "(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)",
+      "ignore_case": false
+    },
+    "card_digits": {
+      "min": 13,
+      "max": 19,
+      "check": "luhn"
+    },
+    "iban": {
+      "pattern": "\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\\b",
+      "ignore_case": false
+    },
+    "secret_word": {
+      "pattern": "\\b(?:password|passcode|passwd|pin|otp|cvv|cvc|security code|one[- ]time code|verification code)\\b\\s*(?:is|:|=)\\s*\\S+",
+      "ignore_case": true
+    },
+    "credential": {
+      "pattern": "\\bsk-[A-Za-z0-9_-]{16,}|\\bghp_[A-Za-z0-9]{20,}|\\bAIza[0-9A-Za-z_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\\b(?:password|passwd|secret|token)\\s*=\\s*\\S+",
+      "ignore_case": true
+    },
+    "otp_patterns": {
+      "origin": "hub",
+      "note": "One-time codes in either order: a 4-8 digit code (or 3-4 + 3-4 digits split by a space or dash, or 4-8 digits each split by one space) within 40 characters, line breaks included, before or after code, código, senha, OTP, one-time (one time password too), passcode, PIN, verification, verify, 2FA, token, sign in or log in/login. Digits joined to a longer number, a price, a time or a date by . , : / space or dash are not a code. Text shown in parts (a notification's title and text, a screen label and its value) is checked joined by a newline (looks_secret_joined). ECHO's secret_word only matches the keyword first; it stays as ported.",
+      "patterns": [
+        {
+          "pattern": "\\b(?:codes?|c[óo]digos?|senhas?|otp|one[- ]?time|passcodes?|pins?|verification|verify|2fa|tokens?|sign[- ]?in|log[- ]?in)\\b[\\s\\S]{0,40}?(?<![\\d£$€])(?<![\\d£$€][.,:/ -])(?:\\d{3,4}[ -]\\d{3,4}|\\d(?: \\d){3,7}|\\d{4,8})(?![.,:/ -]?\\d)",
+          "ignore_case": true
+        },
+        {
+          "pattern": "(?<![\\d£$€])(?<![\\d£$€][.,:/ -])(?:\\d{3,4}[ -]\\d{3,4}|\\d(?: \\d){3,7}|\\d{4,8})(?![.,:/ -]?\\d)[\\s\\S]{0,40}?\\b(?:codes?|c[óo]digos?|senhas?|otp|one[- ]?time|passcodes?|pins?|verification|verify|2fa|tokens?|sign[- ]?in|log[- ]?in)\\b",
+          "ignore_case": true
+        }
+      ]
+    }
+  },
+  "tools": {
+    "device_status": "compute",
+    "list_notifications": "read_device",
+    "read_screen": "read_device",
+    "screenshot": "read_device",
+    "list_files": "read_device",
+    "get_file": "read_device",
+    "open_app": "open",
+    "tap": "tap",
+    "scroll": "tap",
+    "back": "tap",
+    "home": "tap",
+    "type_text": "type_text",
+    "put_file": "file_write",
+    "reply_notification": "send",
+    "delete_file": "delete",
+    "list_windows": "read_device",
+    "focus_window": "open",
+    "click": "tap",
+    "press_keys": "type_text",
+    "chatgpt_open": "type_text",
+    "fullcontrol_grant": "ai_handoff"
+  },
+  "screen_off_limits": {
+    "origin": "hub",
+    "note": "Android screens the screen tools may not use, checked against the app in front (and open_app's package) at decision time and again right before acting. Reading Settings is fine; acting on it is not, so settings, installs and permissions stay with the owner. SystemUI is off-limits to acting tools too (the screen-capture consent, USB and VPN dialogs live there), and the Android agent also refuses acting tools while the active window is a system window.",
+    "rules": [
+      {
+        "id": "system_settings",
+        "packages": {
+          "pattern": "^com\\.android\\.settings$|\\.settings$|packageinstaller|permissioncontroller|^com\\.android\\.vending$|^com\\.google\\.android\\.gms$|^com\\.miui\\.securitycenter$|^com\\.sec\\.android\\.app\\.samsungapps$|^com\\.xiaomi\\.mipicks$|^com\\.android\\.settings\\.intelligence$|^com\\.android\\.systemui$|^com\\.android\\.vpndialogs$|^com\\.android\\.certinstaller$|^com\\.lbe\\.security\\.miui$|^com\\.xiaomi\\.market$",
+          "ignore_case": true
+        },
+        "tools": [
+          "open_app",
+          "tap",
+          "scroll",
+          "type_text"
+        ],
+        "reason": "settings, install and permission screens are off-limits"
+      },
+      {
+        "id": "system_ui",
+        "packages": {
+          "pattern": "^com\\.android\\.systemui$|keyguard|lockscreen",
+          "ignore_case": true
+        },
+        "tools": [
+          "read_screen",
+          "screenshot"
+        ],
+        "reason": "notification shade and lock screen are off-limits"
+      }
+    ]
+  }
+}

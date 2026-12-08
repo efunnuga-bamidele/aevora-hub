@@ -1,0 +1,40 @@
+# Aevora Hub config. Copy to ~/.config/aevora-hub/config.toml (or point AEVORA_HUB_CONFIG at it)
+# and fill in your own values. Your real file stays out of git.
+#
+# Every listener binds 127.0.0.1. Tailscale publishes them:
+#   Funnel (public):          /mcp and the OAuth paths   -> 127.0.0.1:mcp_port
+#   tailscale serve (tailnet): device WebSocket          -> 127.0.0.1:device_port
+#   tailscale serve (tailnet): admin page (read-only)    -> 127.0.0.1:admin_port
+# Pairing codes come only from `aevora-hub pair NAME` in the Hub host's shell.
+
+# Public HTTPS address Funnel gives the Hub (Claude's connector URL is this + /mcp).
+public_base_url = "https://aevora-hub.example-tailnet.ts.net"
+
+# What devices dial (put in the pairing QR), and the admin page address, both tailnet only.
+device_url = "wss://aevora-hub.example-tailnet.ts.net:8711"
+admin_url = "https://aevora-hub.example-tailnet.ts.net:8712"
+
+mcp_port = 8710
+device_port = 8711
+admin_port = 8712
+
+# Everything the Hub keeps: key, devices.json, audit.db + audit_head, kill and revocation flags,
+# and oauth/ (sign-in state). `aevora-hub export` bundles this folder to move the Hub.
+state_dir = "~/.local/share/aevora-hub"
+
+# Who may use the connector: your numeric GitHub user id (the "id" at
+# https://api.github.com/users/<your-login>). Anyone else is refused, even with the same login.
+allowed_github_ids = [0]
+# Your GitHub login, only as a label in the log (logins can be renamed; the id cannot).
+allowed_github_logins = ["your-github-login"]
+
+# Redirect URIs an OAuth client may register with the Hub. Default: Claude's connector callback
+# (claude.ai, Desktop, mobile). Claude Code would also need "http://localhost:*/callback" and
+# "http://127.0.0.1:*/callback"; leave them out unless you use it.
+# allowed_client_redirect_uris = ["https://claude.ai/api/mcp/auth_callback"]
+
+# GitHub OAuth app credentials: either set AEVORA_HUB_GITHUB_CLIENT_ID and
+# AEVORA_HUB_GITHUB_CLIENT_SECRET in the environment, or name a chmod-600 TOML file holding
+#   client_id = "..."
+#   client_secret = "..."
+# oauth_secret_file = "~/.config/aevora-hub/github-oauth.toml"

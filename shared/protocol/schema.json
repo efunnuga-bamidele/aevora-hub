@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aevora.local/hub/protocol/v1/schema.json",
+  "title": "Aevora Hub device protocol v1",
+  "description": "Messages between the Hub and devices. Signed messages carry one signature field (hub_sig, device_sig or sig) over the canonical form of every other field; see README.md. Over the socket every message travels in an Envelope.",
+  "$defs": {
+    "b64key": {
+      "description": "Ed25519 public key, 32 bytes, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "b64sig": {
+      "description": "Ed25519 signature, 64 bytes, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{86}$"
+    },
+    "messageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "deviceId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{4,64}$"
+    },
+    "unixSeconds": {
+      "description": "Whole seconds since 1970-01-01T00:00:00Z.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "category": {
+      "description": "Guardian category id; must match shared/guardian/taxonomy.json.",
+      "enum": [
+        "compute", "read_memory", "open", "draft", "create_event", "write_memory", "run_routine",
+        "web", "tap", "type_text", "send", "post", "share", "call", "change_setting", "install",
+        "location_share", "delete", "purchase", "read_device", "file_write", "ai_handoff"
+      ]
+    },
+    "preset": {
+      "description": "Guardian preset id; must match shared/guardian/taxonomy.json.",
+      "enum": ["conversation", "observer", "assistant", "operator", "autopilot"]
+    },
+    "ActionRequest": {
+      "description": "Hub to device. expires_at may be at most 120 s after issued_at; ids are single use.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "device", "tool", "args", "category", "tier", "issued_at", "expires_at", "hub_sig"],
+      "properties": {
+        "id": { "$ref": "#/$defs/messageId" },
+        "device": { "$ref": "#/$defs/deviceId" },
+        "tool": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+        "args": { "type": "object" },
+        "category": { "$ref": "#/$defs/category" },
+        "tier": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "issued_at": { "$ref": "#/$defs/unixSeconds" },
+        "expires_at": { "$ref": "#/$defs/unixSeconds" },
+        "hub_sig": { "$ref": "#/$defs/b64sig" }
+      }
+    },
+    "ActionResult": {
+      "description": "Device to Hub, answering the ActionRequest with the same id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status", "result", "device_sig", "audit_ref"],
+      "properties": {
+        "id": { "$ref": "#/$defs/messageId" },
+        "status": { "enum": ["done", "denied", "blocked", "expired", "error"] },
+        "result": {},
+        "device_sig": { "$ref": "#/$defs/b64sig" },
+        "audit_ref": { "type": "string", "maxLength": 128 }
+      }
+    },
+    "Heartbeat": {
+      "description": "Device to Hub. The first Heartbeat on a connection identifies the device. The Hub refuses one whose seq is not above the last accepted, or whose issued_at is more than 60 s from its clock.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device", "issued_at", "seq", "battery", "preset", "kill", "app_version", "sig"],
+      "properties": {
+        "device": { "$ref": "#/$defs/deviceId" },
+        "issued_at": { "$ref": "#/$defs/unixSeconds" },
+        "seq": { "description": "Strictly increasing per device; the Hub refuses a seq it has already seen.", "type": "integer", "minimum": 0 },
+        "battery": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "preset": { "$ref": "#/$defs/preset" },
+        "kill": { "type": "boolean" },
+        "app_version": { "type": "string", "maxLength": 64 },
+        "sig": { "$ref": "#/$defs/b64sig" }
+      }
+    },
+    "PairingPayload": {
+      "description": "QR content shown on the Hub admin page. Unsigned; it carries the Hub key the device then trusts. Plain ws:// is accepted for loopback only (tests, local fake hub).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hub_url", "hub_pubkey", "pairing_code", "expires_at"],
+      "properties": {
+        "hub_url": {
+          "type": "string",
+          "pattern": "^(wss://[^\\s/]+|ws://(127\\.0\\.0\\.1|localhost|\\[::1\\])(:[0-9]{1,5})?)(/\\S*)?$"
+        },
+        "hub_pubkey": { "$ref": "#/$defs/b64key" },
+        "pairing_code": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$" },
+        "expires_at": { "$ref": "#/$defs/unixSeconds" }
+      }
+    },
+    "PairRequest": {
+      "description": "Device to Hub. sig is made with the private half of device_pubkey.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_name", "device_kind", "device_pubkey", "pairing_code", "sig"],
+      "properties": {
+        "device_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "device_kind": { "enum": ["phone", "tablet", "laptop"] },
+        "device_pubkey": { "$ref": "#/$defs/b64key" },
+        "pairing_code": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$" },
+        "sig": { "$ref": "#/$defs/b64sig" }
+      }
+    },
+    "PairAccept": {
+      "description": "Hub to device, signed with the key in the PairingPayload. device_pubkey and device_name echo what the Hub stored; the device must refuse unless device_pubkey is its own key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id", "device_pubkey", "device_name", "hub_sig"],
+      "properties": {
+        "device_id": { "$ref": "#/$defs/deviceId" },
+        "device_pubkey": { "$ref": "#/$defs/b64key" },
+        "device_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "hub_sig": { "$ref": "#/$defs/b64sig" }
+      }
+    },
+    "HandoffReply": {
+      "description": "Device to Hub, sent when the owner taps Bring reply back on a chatgpt_open card: the latest ChatGPT reply, read once. handoff_id is the one in that chatgpt_open request's args; device is this device's id. The Hub accepts one reply per handoff_id, refuses one whose issued_at is more than 60 s from its clock, and hides lines that look secret (alone, or with the next line) as [hidden]. The Hub sends no answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handoff_id", "device", "text", "issued_at", "sig"],
+      "properties": {
+        "handoff_id": { "$ref": "#/$defs/messageId" },
+        "device": { "$ref": "#/$defs/deviceId" },
+        "text": { "type": "string", "maxLength": 100000 },
+        "issued_at": { "$ref": "#/$defs/unixSeconds" },
+        "sig": { "$ref": "#/$defs/b64sig" }
+      }
+    },
+    "FullControlGrant": {
+      "description": "Device to Hub, inside the ActionResult (result field, status done) answering a fullcontrol_grant ActionRequest, after the owner approved the card. Signed on its own by the device key so the Hub can re-check it on every use. request_id is that ActionRequest's id; scope is task:<id> or minutes:<15|60|120|240>; expires_at is at most 4 h after issued_at; daily_limit is the device's own setting (auto-sends per Europe/London day).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "device", "scope", "issued_at", "expires_at", "daily_limit", "sig"],
+      "properties": {
+        "request_id": { "$ref": "#/$defs/messageId" },
+        "device": { "$ref": "#/$defs/deviceId" },
+        "scope": { "type": "string", "pattern": "^(task:[A-Za-z0-9_-]{1,64}|minutes:(15|60|120|240))$" },
+        "issued_at": { "$ref": "#/$defs/unixSeconds" },
+        "expires_at": { "$ref": "#/$defs/unixSeconds" },
+        "daily_limit": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "sig": { "$ref": "#/$defs/b64sig" }
+      }
+    },
+    "Error": {
+      "description": "Either side; unsigned. The sender closes the connection after it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason"],
+      "properties": {
+        "reason": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "Envelope": {
+      "description": "Socket frame. type names the message in msg: pair_request PairRequest, pair_accept PairAccept, heartbeat Heartbeat, action_request ActionRequest, action_result ActionResult, handoff_reply HandoffReply, error Error.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "msg"],
+      "properties": {
+        "type": { "enum": ["pair_request", "pair_accept", "heartbeat", "action_request", "action_result", "handoff_reply", "error"] },
+        "msg": { "type": "object" }
+      }
+    }
+  }
+}

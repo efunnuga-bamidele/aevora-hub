@@ -92,12 +92,15 @@ If nobody answers the card within 120 s the action is **denied**, and Claude is 
 
 ## 4. Security model
 
-1. **Smallest public surface.** Only `/mcp` and the OAuth endpoints go through Funnel. The admin
-   page, pairing and device sockets listen on the tailnet address only. Per-token rate limits.
-2. **Who may call.** OAuth sign-in; the Hub accepts exactly one GitHub login. Short-lived tokens.
-   `aevora-hub revoke` voids every token at once.
-3. **Which devices are real.** Pairing by a QR code shown on the Hub's tailnet-only admin page and
-   scanned on the device. The device makes an Ed25519 key pair in Android Keystore (cannot be
+1. **Smallest public surface.** Only `/mcp` and the OAuth endpoints go through Funnel. The
+   read-only admin page and the device socket listen on the tailnet address only. Per-token rate
+   limits.
+2. **Who may call.** OAuth sign-in; the Hub accepts exactly one GitHub account, by numeric user
+   id (the login is only a label). Only Claude's connector callback may register. Short-lived
+   tokens. `aevora-hub revoke` voids every token, and every sign-in begun before it, at once.
+3. **Which devices are real.** Pairing by a one-time QR code printed by `aevora-hub pair NAME` in
+   the Hub host's own shell (no port issues codes: any Android app can reach loopback) and
+   scanned on the device; a name already paired needs `--replace`. The device makes an Ed25519 key pair in Android Keystore (cannot be
    exported); the Hub keeps the public key. Every request is signed by the Hub and every result by
    the device; request ids are single use, so replays are refused. Tailscale ACL: devices may reach
    the Hub's port, nothing else; the Hub never connects *into* a phone.
@@ -109,7 +112,8 @@ If nobody answers the card within 120 s the action is **denied**, and Claude is 
 6. **Floors no preset can lift** (your rules made concrete):
    - **Money:** PURCHASE (tier 5) is blocked; no payment tool exists.
    - **Banking, wallet, password and authenticator apps:** the agent refuses to read or act while
-     one is in the foreground (ECHO's package list + name heuristic, ported).
+     one is in the foreground (ECHO's name heuristic, ported, plus a one-time on-device list where
+     Dele ticks his own banking and payment apps, since names like Revolut slip past the heuristic).
    - **Messages:** SEND, POST, SHARE and CALL are **always** an on-device card showing recipient and
      exact text, in every preset, with a single-use grant bound to that exact text.
    - **Disks and partitions:** no such tool exists on any device; the laptop adapter has a fixed
@@ -129,6 +133,36 @@ If nobody answers the card within 120 s the action is **denied**, and Claude is 
    Device keys never leave the device.
 10. **Untrusted content.** Notification text and screen text can carry instructions aimed at Claude.
     Every result is marked as device content; the on-device card is the backstop.
+11. **Screens the agent never acts on.** The taxonomy's `screen_off_limits` keeps `open_app`, `tap`,
+    `scroll` and `type_text` off settings, install and permission screens (Settings, package
+    installers, permission controllers, Google Play, Galaxy Store, Xiaomi GetApps and Market, Play
+    services, MIUI Security and permissions, Settings search, VPN and certificate dialogs, SystemUI),
+    and keeps `read_screen` and `screenshot` off the notification shade and lock screen. The acting
+    tools are also refused while the active window is a system window (the screen-capture consent,
+    USB prompts). Checked when the request arrives and again right before acting.
+12. **One-time codes hidden.** Verification codes, PINs and OTPs in notification and screen text
+    match the taxonomy's `otp_patterns` (across line breaks, in English and Portuguese, spaced
+    digits too) and are replaced by "[hidden]", like card numbers. A notification's title and text,
+    and a screen text and its neighbours, are also checked read together; an editable field holding
+    4-8 digits only is hidden.
+13. **Kill stops actions in flight.** The kill switch persists first and voids cards and grants,
+    then stops the link in the background, so the tile and Stop return at once. From then on no card is shown or approved, and an approved action still waiting
+    (e.g. for its card to leave the screen) checks the switch again right before its gesture, text,
+    app launch, screenshot or file change, and stops.
+14. **Card swap delay.** Approve is greyed out, with a countdown, for 1.5 s after any card's details
+    appear, and approves only the request shown when the finger went down, if it is still shown
+    when it lifts. A Hub that times one card's expiry cannot slide another under the owner's tap.
+15. **Overlays hidden.** While a card is up, other apps' overlay windows are hidden, and Approve
+    ignores touches that pass through another window.
+16. **Screen lock required.** Approving needs a secure screen lock (PIN, pattern, password or
+    biometric). Without one the card says "Set a screen lock (PIN, pattern or fingerprint) to
+    approve requests" and answers the request `denied` "no screen lock". The details hide the
+    moment the screen goes off and the lock is checked again whenever the card comes back.
+17. **The app in front, at execution.** Every tool, not only the screen tools, is refused at
+    execution while a banking, wallet, password or authenticator app, or the agent itself, is in
+    front (`device_status` excepted, as in the floor; with accessibility off the app in front is
+    unknown and only Guardian's decision applies). `put_file` with `overwrite=true` always asks,
+    like `delete_file`.
 
 ## 5. What each device exposes (v1)
 
@@ -146,7 +180,7 @@ after the L4 ydotool decision.
 | `list_notifications` | READ · 1 | ask; sensitive apps hidden |
 | `open_app` | OPEN · 1 | ask |
 | `read_screen` (accessibility text) | READ · 1 | ask; refused over sensitive apps |
-| `screenshot` | READ · 1 | ask |
+| `screenshot` | READ · 1 | **always** ask (nothing in it is hidden) |
 | `tap`, `scroll`, `back`, `home` | TAP · 3 | ask |
 | `type_text` | TYPE_TEXT · 3 | ask, exact text on card |
 | `list_files`, `get_file` (Aevora Share folder only) | READ · 1 | ask |
@@ -162,7 +196,8 @@ Files use one folder you pick once (Android's storage picker), not "all files" a
 ```text
 ActionRequest  { id, device, tool, args, category, tier, issued_at, expires_at, hub_sig }
 ActionResult   { id, status: done|denied|blocked|expired|error, result, device_sig, audit_ref }
-Heartbeat      { device, battery, preset, kill: bool, app_version, sig }
+Heartbeat      { device, battery, preset, kill: bool, app_version, issued_at, seq, sig }
+PairAccept     { device_id, device_pubkey, device_name, hub_sig }
 ```
 
 One `shared/protocol/schema.json` and one `shared/guardian/taxonomy.json` feed both the Python
@@ -256,26 +291,41 @@ signed in on the device used for "Ask me"; Google Chrome with Claude in Chrome o
 4. Bring back opens a small Aevora window (Android only lets the app in front read the clipboard),
    shows the first lines for a glance, and on **Send to Claude** passes the text to the Hub.
    Claude collects it with `chatgpt_reply(handoff_id)`, which waits up to 10 minutes.
-5. Clipboard text is read once, only at that tap; secret-looking text is refused, as everywhere.
+5. Clipboard text is read once, only at that tap; lines that look secret are hidden by the Hub.
 
 Guardian: OPEN + TYPE_TEXT for step 2; READ_DEVICE for step 4, approved by the tap itself.
 
 ### Full control (off by default)
 
 Claude in Chrome on the laptop types the prompt on chatgpt.com, presses Send, waits for the reply,
-reads it and continues.
+reads it and continues. (Full control on the phone or tablet, with the Android Agent driving the
+ChatGPT app, is not built.)
 
 - **Turning it on** shows a warning on the device, every time: *Full control conflicts with OpenAI's
   terms (no automatic or programmatic extraction of output) and could put your ChatGPT account at
   risk.* Dele must confirm each time; there is no "don't ask again".
 - **Grant**, chosen on that card: *for this task* (one task id) or *for a set time* (15 min, 1 h,
-  2 h, 4 h max). Kill switch and expiry end it. Off again afterwards.
-- **Daily auto-send limit**: default 10, changed only on the device.
-- **Log**: every prompt and reply, encrypted at rest on the tablet, 30 days, viewable and clearable
-  on the device, never committed. `audit.db` keeps its usual generic row.
+  2 h, 4 h max), signed by the device. Shown in the persistent notification with a countdown.
+- **Daily auto-send limit**: default 10, set only on the device (0–100); Claude cannot raise it.
+  At the limit, the hand-off drops to Ask me.
+- **Log**: every prompt and reply, encrypted at rest on the Hub host, 30 days, listable and
+  clearable with `aevora-hub handoff-log`, never committed. `audit.db` keeps its usual generic row.
 - **Fallback to Ask me** when anything is unexpected: message box, Send button or reply area not
   found, a sign-in or "verify you are human" page, a rate-limit message, or no finished reply within
-  120 s. Claude stops and switches to Ask me; it never solves CAPTCHAs.
+  120 s. Claude stops, records the reason and switches to Ask me; it never solves CAPTCHAs.
+- **Floors still apply**: prompts with secret-looking text are refused; in replies, lines that
+  look secret (alone or read with the next line) are hidden; nothing read from a banking/password
+  app is ever forwarded.
+- **Untrusted reply**: ChatGPT's reply is returned to Claude marked as outside content.
+
+**How Full control is enforced (as built, Phase 3 review).** The Hub's grant and slot gate is
+**advisory**: Claude is instructed to claim a slot before every send and to stop when told to use
+Ask me, and the Hub counts slots against the device-signed daily limit, but the Hub cannot block
+a browser click, so nothing stops a send made without a slot. On phones and tablets the Agent
+never presses Send for Full control: any Send tap there is an ordinary tier-3 `tap` that always
+shows an approval card. The grant ends when it expires, when the device reports `kill`, when the
+granting device's link drops or it sends no Heartbeat for 90 s, and when the Hub is switched
+off, revoked or exported.
 
 How the Hub keeps Full control honest. Claude in Chrome acts in the browser directly, so its clicks
 do not pass through the Hub. The Hub is therefore a gate Claude must use, not a wall:
@@ -285,16 +335,13 @@ do not pass through the Hub. The Hub is therefore a gate Claude must use, not a 
 | `chatgpt_fullcontrol_claim(task_id, prompt)` | Returns a single-use send slot only if a grant is active, the daily count is under the limit and the prompt passes the floors; otherwise returns "use Ask me" |
 | `chatgpt_fullcontrol_record(slot, reply or fallback_reason)` | Writes the log row and closes the slot |
 
-The connector's instructions tell Claude to send nothing in Full control without a slot. Limits:
-the Hub cannot stop a Claude in Chrome click that skips the gate, and Full control works only while
-the laptop is on with Chrome open. (A Hub-enforced alternative, the Android Agent driving the
-ChatGPT app on the tablet, remains possible later.)
+The connector's instructions tell Claude to send nothing in Full control without a slot. Full
+control works only while the laptop is on with Chrome open.
 
-To check in Phase 3: Claude in Chrome needs Google Chrome itself, not Chromium or other
+To check on setup day: Claude in Chrome needs Google Chrome itself, not Chromium or other
 Chromium-based browsers. On Aevora that means Chrome installed so its native messaging works
 (an RPM in the image rather than a Flatpak).
 
-### Effort
+### Built
 
-+1 builder slice in Phase 3 (hand-off tools, Bring back window, warning and grant card, encrypted
-log), covered by the existing security review. Total about 9 agent runs.
+Phase 3: Hub tools, Bring back window, warning and grant card, encrypted log (PRs #14–#17).
