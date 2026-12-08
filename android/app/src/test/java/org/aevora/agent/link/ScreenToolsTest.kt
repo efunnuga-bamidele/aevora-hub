@@ -162,6 +162,18 @@ class ScreenToolsTest {
     }
 
     @Test
+    fun nonScreenToolsRefuseWhileTheAppInFrontCannotBeRead() {
+        // A focused window whose root is hidden from accessibility (it could be a protected app).
+        screen.windowList = listOf(window(6, "", active = true, focused = true))
+        val front = tools.checkFront(guardian.tools.getValue("list_notifications"))!!
+        assertEquals(ResultStatus.ERROR, front.status)
+        assertTrue(reason(front), reason(front).startsWith(ScreenTools.FOREGROUND_UNKNOWN))
+        val handoff = tools.checkSensitiveFront(guardian.tools.getValue("list_notifications"))!!
+        assertTrue(reason(handoff), reason(handoff).startsWith(ScreenTools.FOREGROUND_UNKNOWN))
+        nothingActed()
+    }
+
+    @Test
     fun anActiveSensitiveOrOffLimitsAppThatIsNotFocusedStillRefuses() {
         screen.windowList = listOf(
             window(7, "com.chase.bank", active = true, focused = false),

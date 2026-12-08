@@ -85,8 +85,9 @@ class ScreenTools(
      * The re-check right before a tool that is not a screen tool runs (files, notifications): refused
      * while a sensitive app or the agent itself is in front, after waiting for the agent's own card
      * to leave. Categories Guardian lets run in front of a sensitive app (`compute`) are not
-     * checked. With accessibility off the app in front is unknown, and these tools, which do not
-     * need accessibility, go on as Guardian decided.
+     * checked. With accessibility on, an app in front that cannot be read is refused (fail-safe). With
+     * accessibility off the app in front is unknown, and these tools, which do not need
+     * accessibility, go on as Guardian decided.
      */
     fun checkFront(category: String): ToolOutcome? {
         if (!guardian.blocksInSensitiveApp(category) || !port.enabled()) return null
@@ -94,7 +95,8 @@ class ScreenTools(
         val front = front()
         return when {
             sensitive(front) -> ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
-            front.pkg.isEmpty() -> null
+            // Fail-safe: an app that hides its window from accessibility could be a protected one.
+            front.pkg.isEmpty() -> ToolOutcome.reason(ResultStatus.ERROR, seen(FOREGROUND_UNKNOWN, front.seen))
             front.pkg == selfPackage -> ToolOutcome.reason(ResultStatus.BLOCKED, seen(OWN_SCREEN, front.seen))
             else -> null
         }
@@ -109,7 +111,12 @@ class ScreenTools(
     fun checkSensitiveFront(category: String): ToolOutcome? {
         if (!guardian.blocksInSensitiveApp(category) || !port.enabled()) return null
         port.settle()
-        return if (sensitive(front())) ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND) else null
+        val front = front()
+        return when {
+            sensitive(front) -> ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
+            front.pkg.isEmpty() -> ToolOutcome.reason(ResultStatus.ERROR, seen(FOREGROUND_UNKNOWN, front.seen))
+            else -> null
+        }
     }
 
     /** The target of `tap` or `type_text` on the screen now; `open_app` is refused here for an off-limits package. */
