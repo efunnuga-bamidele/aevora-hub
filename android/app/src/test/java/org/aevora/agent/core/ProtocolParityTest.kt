@@ -78,6 +78,50 @@ class ProtocolParityTest {
         assertEquals(hb, Envelope.parse(Envelope(EnvelopeType.HEARTBEAT, hb).encode()).msg)
     }
 
+    /**
+     * HandoffReply and FullControlGrant built from the Kotlin classes, signed with the fixture's
+     * fixed test key, must equal the Python reference byte for byte; Python's signatures verify here.
+     */
+    @Test
+    fun handoffMessagesMatchPython() {
+        val vectors = Fixtures.parity.getValue("handoff_vectors").jsonArray.map { it.jsonObject }
+        assertEquals(setOf("HandoffReply", "FullControlGrant"), vectors.map { it.getValue("kind").jsonPrimitive.content }.toSet())
+        for (v in vectors) {
+            val kind = SignedKind.valueOf(v.getValue("kind").jsonPrimitive.content)
+            assertEquals("sig", kind.sigField)
+            val signer = BcSigner.fromSeed(hex(v.getValue("seed_hex").jsonPrimitive.content))
+            val public = v.getValue("public").jsonPrimitive.content
+            assertEquals(public, Signing.publicB64(signer))
+            val m = v.getValue("message").jsonObject
+            fun s(name: String) = m.getValue(name).jsonPrimitive.content
+            fun l(name: String) = m.getValue(name).jsonPrimitive.content.toLong()
+            val built = when (kind) {
+                SignedKind.HandoffReply -> HandoffReply(s("handoff_id"), s("device"), s("text"), l("issued_at")).toJson()
+                SignedKind.FullControlGrant ->
+                    FullControlGrant(s("request_id"), s("device"), s("scope"), l("issued_at"), l("expires_at"), l("daily_limit").toInt()).toJson()
+                else -> error("unexpected kind $kind")
+            }
+            val expected = v.getValue("signed").jsonObject
+            val signed = Signing.sign(built, kind, signer)
+            assertArrayEquals(
+                kind.name,
+                v.getValue("canonical").jsonPrimitive.content.toByteArray(Charsets.UTF_8),
+                CanonicalJson.encode(signed, kind.sigField),
+            )
+            assertEquals(kind.name, expected, signed)
+            assertTrue(kind.name, Signing.verify(expected, kind, public))
+            assertFalse(Signing.verify(JsonObject(expected + ("device" to JsonPrimitive("dev-other"))), kind, public))
+            val roundTrip = when (kind) {
+                SignedKind.HandoffReply -> HandoffReply.fromJson(expected).toJson()
+                else -> FullControlGrant.fromJson(expected).toJson()
+            }
+            assertEquals(expected, roundTrip)
+        }
+        val reply = vectors.first { it.getValue("kind").jsonPrimitive.content == "HandoffReply" }.getValue("signed").jsonObject
+        assertEquals(reply, Envelope.parse(Envelope(EnvelopeType.HANDOFF_REPLY, reply).encode()).msg)
+        assertEquals("handoff_reply", EnvelopeType.HANDOFF_REPLY.id)
+    }
+
     @Test
     fun canonicalCasesMatchPython() {
         val cases = Fixtures.parity.getValue("canonical").jsonArray

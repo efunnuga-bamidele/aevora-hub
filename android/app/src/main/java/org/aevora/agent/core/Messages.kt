@@ -238,6 +238,63 @@ data class PairAccept(
     }
 }
 
+/** Device to Hub, when the owner taps Send to Claude after Bring back. Signed with `sig` (device key). */
+data class HandoffReply(
+    val handoffId: String,
+    val device: String,
+    val text: String,
+    val issuedAt: Long,
+    val sig: String? = null,
+) {
+    fun toJson(): JsonObject = JsonObject(
+        mapOf(
+            "handoff_id" to JsonPrimitive(handoffId), "device" to JsonPrimitive(device),
+            "text" to JsonPrimitive(text), "issued_at" to JsonPrimitive(issuedAt),
+        ),
+    ).withOptional("sig", sig)
+
+    companion object {
+        private val FIELDS = setOf("handoff_id", "device", "text", "issued_at", "sig")
+
+        fun fromJson(obj: JsonObject): HandoffReply = Fields(obj, "HandoffReply", FIELDS).run {
+            HandoffReply(string("handoff_id"), string("device"), string("text"), long("issued_at"), string("sig"))
+        }
+    }
+}
+
+/**
+ * Device to Hub, as the `result` of an approved `fullcontrol_grant`. Signed on its own with `sig`
+ * (device key), so the Hub can check it again on every use.
+ */
+data class FullControlGrant(
+    val requestId: String,
+    val device: String,
+    val scope: String,
+    val issuedAt: Long,
+    val expiresAt: Long,
+    val dailyLimit: Int,
+    val sig: String? = null,
+) {
+    fun toJson(): JsonObject = JsonObject(
+        mapOf(
+            "request_id" to JsonPrimitive(requestId), "device" to JsonPrimitive(device),
+            "scope" to JsonPrimitive(scope), "issued_at" to JsonPrimitive(issuedAt),
+            "expires_at" to JsonPrimitive(expiresAt), "daily_limit" to JsonPrimitive(dailyLimit),
+        ),
+    ).withOptional("sig", sig)
+
+    companion object {
+        private val FIELDS = setOf("request_id", "device", "scope", "issued_at", "expires_at", "daily_limit", "sig")
+
+        fun fromJson(obj: JsonObject): FullControlGrant = Fields(obj, "FullControlGrant", FIELDS).run {
+            FullControlGrant(
+                string("request_id"), string("device"), string("scope"), long("issued_at"), long("expires_at"),
+                long("daily_limit").toInt(), string("sig"),
+            )
+        }
+    }
+}
+
 /** Either side; unsigned. The sender closes the connection after it. */
 data class ErrorMessage(val reason: String) {
     fun toJson(): JsonObject = JsonObject(mapOf("reason" to JsonPrimitive(reason)))
@@ -256,6 +313,7 @@ enum class EnvelopeType(val id: String) {
     HEARTBEAT("heartbeat"),
     ACTION_REQUEST("action_request"),
     ACTION_RESULT("action_result"),
+    HANDOFF_REPLY("handoff_reply"),
     ERROR("error");
 
     companion object {

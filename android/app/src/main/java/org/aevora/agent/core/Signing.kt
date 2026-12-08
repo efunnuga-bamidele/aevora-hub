@@ -13,6 +13,8 @@ enum class SignedKind(val sigField: String) {
     Heartbeat("sig"),
     PairRequest("sig"),
     PairAccept("hub_sig"),
+    HandoffReply("sig"),
+    FullControlGrant("sig"),
 }
 
 /** Signs with the device key. On the device this is backed by the Android Keystore. */
