@@ -130,6 +130,31 @@ If nobody answers the card within 120 s the action is **denied**, and Claude is 
    Device keys never leave the device.
 10. **Untrusted content.** Notification text and screen text can carry instructions aimed at Claude.
     Every result is marked as device content; the on-device card is the backstop.
+11. **Screens the agent never acts on.** The taxonomy's `screen_off_limits` keeps `open_app`, `tap`,
+    `scroll` and `type_text` off settings, install and permission screens (Settings, package
+    installers, permission controllers, Google Play, Galaxy Store, Xiaomi GetApps, Play services,
+    MIUI Security), and keeps `read_screen` and `screenshot` off the notification shade and lock
+    screen. Checked when the request arrives and again right before acting.
+12. **One-time codes hidden.** Verification codes, PINs and OTPs in notification and screen text
+    match the taxonomy's `otp_patterns` and are replaced by "[hidden]", like card numbers.
+13. **Kill stops actions in flight.** The kill switch persists first, then stops the link before
+    it returns. From then on no card is shown or approved, and an approved action still waiting
+    (e.g. for its card to leave the screen) checks the switch again right before its gesture, text,
+    app launch, screenshot or file change, and stops.
+14. **Card swap delay.** Approve is greyed out, with a countdown, for 1.5 s after any card's details
+    appear, and approves only the request shown when the finger went down, if it is still shown
+    when it lifts. A Hub that times one card's expiry cannot slide another under the owner's tap.
+15. **Overlays hidden.** While a card is up, other apps' overlay windows are hidden, and Approve
+    ignores touches that pass through another window.
+16. **Screen lock required.** Approving needs a secure screen lock (PIN, pattern, password or
+    biometric). Without one the card says "Set a screen lock (PIN, pattern or fingerprint) to
+    approve requests" and answers the request `denied` "no screen lock". The details hide the
+    moment the screen goes off and the lock is checked again whenever the card comes back.
+17. **The app in front, at execution.** Every tool, not only the screen tools, is refused at
+    execution while a banking, wallet, password or authenticator app, or the agent itself, is in
+    front (`device_status` excepted, as in the floor; with accessibility off the app in front is
+    unknown and only Guardian's decision applies). `put_file` with `overwrite=true` always asks,
+    like `delete_file`.
 
 ## 5. What each device exposes (v1)
 
