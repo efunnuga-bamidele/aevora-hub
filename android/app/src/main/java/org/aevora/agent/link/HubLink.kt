@@ -45,8 +45,10 @@ class ExecutorScheduler(
  * The paired device's link to its Hub: one WebSocket, reconnected with [Backoff]; a signed
  * Heartbeat on connect and every [HEARTBEAT_MS]; each ActionRequest checked (Hub signature, this
  * device, ReplayGuard, Guardian) and answered with a device-signed ActionResult. Runs
- * `device_status` and `list_notifications`; Guardian's `ask_first` goes to an on-device card
- * ([Approvals]) and is answered when the card is. Every request that reaches Guardian gets one
+ * `device_status`, `list_notifications` and the accessibility tools ([ScreenTools], whose app in
+ * front is Guardian's foregroundApp); Guardian's `ask_first` goes to an on-device card
+ * ([Approvals]) and is answered when the card is. `list_notifications` and the accessibility
+ * tools answer "pick your banking apps first" until the owner has seen the banking-apps picklist. Every request that reaches Guardian gets one
  * generic [audit] row. The kill switch ([kill]) closes everything, voids cards and grants, and
  * keeps it closed.
  *
@@ -65,6 +67,7 @@ class HubLink(
     private val appVersion: String,
     private val approvals: Approvals,
     private val notifications: NotificationsTool,
+    private val screen: ScreenTools,
     private val audit: AuditLog = AuditLog {},
     private val backoff: Backoff = Backoff(),
     private val log: (String) -> Unit = {},
@@ -235,14 +238,28 @@ class HubLink(
         val category = guardian.tools[req.tool]
             ?: return result(req, ResultStatus.BLOCKED, reason("unknown tool"))
         if (category != req.category) return result(req, ResultStatus.BLOCKED, reason("category does not match the tool"))
-        val decision = guardian.decide(category, preset(), args = req.args, tool = req.tool)
+        val foreground = screen.foreground()
+        val decision = guardian.decide(category, preset(), foreground, req.args, req.tool)
+        if (decision == Decision.BLOCK) return finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "blocked by the device guardian"))
+        if (req.tool !in RUNNABLE) return finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet"))
+        gate(req)?.let { return finish(req, decision, it) }
+        val onScreen = req.tool in ScreenTools.TOOLS
+        val aim = if (onScreen) screen.aim(req) else ScreenTools.Aim(null, null)
+        aim.refused?.let { return finish(req, decision, it) }
+        // The action runs only while the app decided on here is still in front, aimed as the card showed.
+        val run = { r: ActionRequest -> gate(r) ?: if (onScreen) screen.run(r, foreground, aim.target) else runTool(r) }
+        val detail = if (onScreen) screen.cardDetail(foreground, aim.target) else null
         return when {
-            decision == Decision.BLOCK -> finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "blocked by the device guardian"))
-            req.tool !in RUNNABLE -> finish(req, decision, ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet"))
-            decision == Decision.ALLOW -> finish(req, decision, runTool(req))
-            approvals.submit(req, ::runTool) { outcome -> replyLater(req, outcome) } -> null
+            decision == Decision.ALLOW -> finish(req, decision, run(req))
+            approvals.submit(req, run, detail) { outcome -> replyLater(req, outcome) } -> null
             else -> finish(req, decision, ToolOutcome.reason(ResultStatus.DENIED, Approvals.BUSY))
         }
+    }
+
+    /** Refusals that come before any card: the picklist not yet seen, accessibility off, a sensitive app in front. */
+    private fun gate(req: ActionRequest): ToolOutcome? {
+        if (req.tool in PICKLIST_FIRST && !store.picklistSeen) return ToolOutcome.reason(ResultStatus.ERROR, PICKLIST_NOT_SEEN)
+        return if (req.tool in ScreenTools.TOOLS) screen.check() else null
     }
 
     /** Sends the answer to a card on the current connection, if there is one. */
@@ -286,6 +303,10 @@ class HubLink(
         const val DEVICE_STATUS = "device_status"
 
         /** The tools this version can run; any other tool is refused before a card is shown. */
-        val RUNNABLE = setOf(DEVICE_STATUS, NotificationsTool.TOOL)
+        val RUNNABLE = setOf(DEVICE_STATUS, NotificationsTool.TOOL) + ScreenTools.TOOLS
+
+        /** Tools that read or act on what the owner sees: refused until the banking-apps picklist was seen. */
+        val PICKLIST_FIRST = setOf(NotificationsTool.TOOL) + ScreenTools.TOOLS
+        const val PICKLIST_NOT_SEEN = "pick your banking apps first"
     }
 }

@@ -42,7 +42,8 @@ class HubLinkTest {
 
     private fun link(sockets: SocketFactory = this.sockets, kv: KeyValueStore = this.kv) = HubLink(
         AgentStore(kv), deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, status, "0.1.0-test",
-        approvals, NotificationsTool(guardian, notes), audit, Backoff(random = Random(7)),
+        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, FakeScreen(on = false), FakeLauncher(), "org.aevora.agent"),
+        audit, Backoff(random = Random(7)),
     )
 
     private fun request(
@@ -168,17 +169,17 @@ class HubLinkTest {
     @Test
     fun otherToolsAreBlockedOrDeniedAndSigned() {
         link().start()
-        sockets.last.receive(request(tool = "open_app", args = JsonObject(mapOf("app" to JsonPrimitive("maps")))))
+        sockets.last.receive(request(tool = "get_file", args = JsonObject(mapOf("path" to JsonPrimitive("/sdcard/a.txt")))))
         sockets.last.receive(request(tool = "type_text", id = "req-00000002",
             args = JsonObject(mapOf("text" to JsonPrimitive("4111 1111 1111 1111")))))
         sockets.last.receive(request(tool = "device_status", id = "req-00000003", category = "send"))
         store.preset = "operator"
-        sockets.last.receive(request(tool = "open_app", id = "req-00000004", args = JsonObject(mapOf("app" to JsonPrimitive("maps")))))
+        sockets.last.receive(request(tool = "get_file", id = "req-00000004", args = JsonObject(mapOf("path" to JsonPrimitive("/sdcard/a.txt")))))
         val results = sockets.last.results()
         results.forEach { assertTrue(Signing.verify(it, SignedKind.ActionResult, Signing.publicB64(deviceKey))) }
         assertEquals(
             listOf(
-                "blocked" to "not available yet", // ask_first, but this version cannot open apps: no card
+                "blocked" to "not available yet", // ask_first, but this version cannot copy files: no card
                 "blocked" to "blocked by the device guardian",
                 "blocked" to "category does not match the tool",
                 "blocked" to "not available yet",

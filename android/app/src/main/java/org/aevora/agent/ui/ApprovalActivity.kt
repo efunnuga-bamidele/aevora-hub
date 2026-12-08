@@ -1,6 +1,7 @@
 package org.aevora.agent.ui
 
 import android.app.KeyguardManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,12 +32,15 @@ import kotlinx.coroutines.delay
 import org.aevora.agent.AgentApplication
 import org.aevora.agent.guardian.ApprovalCard
 import org.aevora.agent.guardian.ArgLine
+import org.aevora.agent.guardian.LockedCardView
 import org.aevora.agent.link.Clock
 
 /**
- * The approval card. It may show over the lock screen, but Approve first asks Android to dismiss
- * the keyguard (PIN, pattern, password or biometric) and approves only once that succeeded; the
- * agent checks again that the device is unlocked before it mints the grant. Deny always works.
+ * The approval card. Over the lock screen it shows only [LockedCardView] (which device, unlock to
+ * view) with Unlock and Deny; the action, target and args appear once the device is unlocked.
+ * Approve also asks Android to dismiss the keyguard (PIN, pattern, password or biometric) and
+ * approves only once that succeeded; the agent checks again that the device is unlocked before it
+ * mints the grant. Deny always works.
  */
 class ApprovalActivity : ComponentActivity() {
     private val app get() = application as AgentApplication
@@ -61,10 +65,31 @@ class ApprovalActivity : ComponentActivity() {
         }
     }
 
+    private fun deviceLocked(): Boolean {
+        val km = getSystemService(KeyguardManager::class.java)
+        return km.isKeyguardLocked || km.isDeviceLocked
+    }
+
+    /** Asks Android for the unlock screen; the card shows its details once that succeeded. */
+    private fun unlock() {
+        message = null
+        getSystemService(KeyguardManager::class.java).requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissCancelled() {
+                    message = "Unlock the device to view."
+                }
+                override fun onDismissError() {
+                    message = "Unlock the device to view."
+                }
+            },
+        )
+    }
+
     private fun approve(card: ApprovalCard) {
         message = null
         val km = getSystemService(KeyguardManager::class.java)
-        if (!km.isKeyguardLocked && !km.isDeviceLocked) return answer { app.approvals.approve(card.requestId) }
+        if (!deviceLocked()) return answer { app.approvals.approve(card.requestId) }
         km.requestDismissKeyguard(
             this,
             object : KeyguardManager.KeyguardDismissCallback() {
@@ -79,7 +104,7 @@ class ApprovalActivity : ComponentActivity() {
         )
     }
 
-    private fun deny(card: ApprovalCard) = answer { app.approvals.deny(card.requestId) }
+    private fun deny(requestId: String) = answer { app.approvals.deny(requestId) }
 
     /** Answers off the main thread (the action may run straight after an approval). */
     private fun answer(block: () -> Boolean) {
@@ -91,12 +116,15 @@ class ApprovalActivity : ComponentActivity() {
     @Composable
     private fun CardScreen(card: ApprovalCard) {
         var now by remember { mutableLongStateOf(Clock.SYSTEM.now()) }
+        var locked by remember { mutableStateOf(deviceLocked()) }
         LaunchedEffect(card.requestId) {
             while (true) {
                 now = Clock.SYSTEM.now()
+                locked = deviceLocked()
                 delay(1_000)
             }
         }
+        if (locked) return LockedScreen(card.locked(Build.MODEL), now)
         Column(
             Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -104,6 +132,7 @@ class ApprovalActivity : ComponentActivity() {
             Text("Approve this action?", style = MaterialTheme.typography.headlineSmall)
             Text(card.action, style = MaterialTheme.typography.titleLarge)
             card.target?.let { Text("To / on: $it", style = MaterialTheme.typography.titleMedium) }
+            card.detail?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
             Text("${card.category}, tier ${card.tier}", style = MaterialTheme.typography.bodyMedium)
             card.args.forEach { ArgRow(it) }
             Text(
@@ -112,7 +141,27 @@ class ApprovalActivity : ComponentActivity() {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { approve(card) }) { Text("Approve") }
-                OutlinedButton(onClick = { deny(card) }) { Text("Deny") }
+                OutlinedButton(onClick = { deny(card.requestId) }) { Text("Deny") }
+            }
+            message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+
+    /** The lock-screen card: built from [LockedCardView] alone, so it cannot show the request. */
+    @Composable
+    private fun LockedScreen(view: LockedCardView, now: Long) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(view.title, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "If you do not answer, this is denied in ${(view.deadline - now).coerceAtLeast(0)} s.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = { unlock() }) { Text("Unlock to view") }
+                OutlinedButton(onClick = { deny(view.requestId) }) { Text("Deny") }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }

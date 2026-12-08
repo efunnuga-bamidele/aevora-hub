@@ -91,3 +91,69 @@ interface NotificationSource {
 fun interface DeviceLock {
     fun unlocked(): Boolean
 }
+
+/** Edges of a node on screen, in screen pixels. */
+data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val centerX: Int get() = (left + right) / 2
+    val centerY: Int get() = (top + bottom) / 2
+    val area: Long get() = (right - left).toLong() * (bottom - top).toLong()
+
+    fun contains(x: Int, y: Int) = x in left until right && y in top until bottom
+
+    override fun toString() = "[$left,$top,$right,$bottom]"
+}
+
+/**
+ * One node of the accessibility tree (an AccessibilityNodeInfo on the device). [text] and
+ * [description] are never called on a [password] node.
+ */
+interface ScreenNode {
+    val password: Boolean
+    val editable: Boolean
+    val visible: Boolean
+    val bounds: Bounds
+    fun text(): String?
+    fun description(): String?
+    fun children(): List<ScreenNode>
+    /** ACTION_SET_TEXT; false if the field refused it. */
+    fun setText(text: String): Boolean
+}
+
+/** The app in front, as the accessibility service tracks it. */
+fun interface ForegroundTracker {
+    /** Package name of the app in front, or "" when unknown. */
+    fun foreground(): String
+}
+
+enum class ScrollDirection(val id: String) {
+    UP("up"), DOWN("down"), LEFT("left"), RIGHT("right");
+
+    companion object {
+        fun fromId(id: String): ScrollDirection? = entries.firstOrNull { it.id == id }
+    }
+}
+
+/** The agent's accessibility service, as the screen tools use it. */
+interface ScreenPort : ForegroundTracker {
+    /** True while the agent's accessibility service is on and connected. */
+    fun enabled(): Boolean
+    /**
+     * Waits a short, bounded time for the agent's own approval card to leave the screen, so an
+     * approved action reads or lands on the app underneath, not on the card.
+     */
+    fun settle()
+    /** The active window's tree, or null. */
+    fun root(): ScreenNode?
+    fun tap(x: Int, y: Int): Boolean
+    fun scroll(direction: ScrollDirection): Boolean
+    fun back(): Boolean
+    fun home(): Boolean
+}
+
+/** Starts apps by their launch intent. */
+interface AppLauncher {
+    /** False when [packageName] has no launch intent visible to the agent. */
+    fun launch(packageName: String): Boolean
+    /** The app's display name, or "" when unknown; Guardian's heuristic also matches names. */
+    fun label(packageName: String): String
+}

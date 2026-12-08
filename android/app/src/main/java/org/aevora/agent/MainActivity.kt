@@ -43,12 +43,13 @@ import org.aevora.agent.link.HubPairing
 import org.aevora.agent.link.OkHttpSockets
 import org.aevora.agent.link.PairingClient
 import org.aevora.agent.link.PairingException
+import org.aevora.agent.service.AgentAccessibilityService
 import org.aevora.agent.service.AgentControl
 import org.aevora.agent.service.NotificationService
 import org.aevora.agent.ui.PicklistScreen
 
 /**
- * Pairing, the on/off switch, notification access, and the banking-apps picklist (shown after
+ * Pairing, the on/off switch, notification and accessibility access, and the banking-apps picklist (shown after
  * pairing until the owner has been through it once, and from the button below).
  */
 class MainActivity : ComponentActivity() {
@@ -67,6 +68,17 @@ class MainActivity : ComponentActivity() {
             startActivity(detail)
         } catch (e: ActivityNotFoundException) {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+    }
+
+    /** Straight to the agent's accessibility page where Android has one, else the accessibility list. */
+    private fun openAccessibility() {
+        val detail = Intent(ACCESSIBILITY_DETAILS)
+            .putExtra(Intent.EXTRA_COMPONENT_NAME, AgentAccessibilityService.component(this).flattenToString())
+        try {
+            startActivity(detail)
+        } catch (e: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
     }
 
@@ -96,6 +108,7 @@ class MainActivity : ComponentActivity() {
         var picklistSeen by remember { mutableStateOf(true) }
         var editPicklist by remember { mutableStateOf(false) }
         var notificationAccess by remember { mutableStateOf(true) }
+        var accessibility by remember { mutableStateOf(true) }
         val linkState by app.linkState.collectAsState()
 
         suspend fun refresh() {
@@ -107,6 +120,7 @@ class MainActivity : ComponentActivity() {
             kill = k
             picklistSeen = withContext(Dispatchers.IO) { app.store.picklistSeen }
             notificationAccess = NotificationService.accessGranted(this@MainActivity)
+            accessibility = AgentAccessibilityService.turnedOn(this@MainActivity)
         }
 
         val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -206,9 +220,22 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                if (!accessibility) {
+                    Text("Accessibility is off, so the Hub cannot read the screen, open apps, tap or type.")
+                    Button(onClick = { openAccessibility() }) { Text("Turn on accessibility") }
+                    Text(
+                        "If Android says the setting is restricted: App info > menu (three dots) > Allow restricted settings, then try again.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 OutlinedButton(onClick = { editPicklist = true }) { Text("Banking and payment apps") }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
         }
+    }
+
+    private companion object {
+        /** Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS, by value; falls back where a device lacks it. */
+        const val ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
     }
 }

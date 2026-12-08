@@ -141,3 +141,60 @@ class MemoryAudit : org.aevora.agent.guardian.AuditLog {
         rows += row
     }
 }
+
+/** A node of a fake accessibility tree; counts every read of its text. */
+class FakeNode(
+    private val label: String? = null,
+    private val desc: String? = null,
+    override val bounds: Bounds = Bounds(0, 0, 100, 50),
+    override val password: Boolean = false,
+    override val editable: Boolean = false,
+    override val visible: Boolean = true,
+    val kids: MutableList<FakeNode> = mutableListOf(),
+) : ScreenNode {
+    var textReads = 0
+    val typed = mutableListOf<String>()
+
+    override fun text(): String? {
+        textReads++
+        return label
+    }
+
+    override fun description(): String? {
+        textReads++
+        return desc
+    }
+
+    override fun children(): List<ScreenNode> = kids
+    override fun setText(text: String): Boolean {
+        typed += text
+        return true
+    }
+}
+
+class FakeScreen(
+    var on: Boolean = true,
+    var front: String = "org.example.chat",
+    var tree: FakeNode? = null,
+) : ScreenPort {
+    /** Every action that reached the screen, e.g. "tap 50,25", "back". */
+    val acts = mutableListOf<String>()
+    var settles = 0
+
+    override fun enabled() = on
+    override fun foreground() = front
+    override fun settle() {
+        settles++
+    }
+    override fun root(): ScreenNode? = tree
+    override fun tap(x: Int, y: Int) = acts.add("tap $x,$y")
+    override fun scroll(direction: ScrollDirection) = acts.add("scroll ${direction.id}")
+    override fun back() = acts.add("back")
+    override fun home() = acts.add("home")
+}
+
+class FakeLauncher(val labels: Map<String, String> = emptyMap()) : AppLauncher {
+    val launched = mutableListOf<String>()
+    override fun launch(packageName: String) = launched.add(packageName)
+    override fun label(packageName: String) = labels[packageName].orEmpty()
+}

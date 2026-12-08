@@ -51,4 +51,17 @@ class ApprovalCardTest {
         assertEquals(ApprovalCard.PREVIEW_CHARS, line.shown.length)
         assertEquals(path, line.full)
     }
+
+    @Test
+    fun lockScreenViewCarriesNoArgsOrText() {
+        val c = card("reply_notification", "key" to "0|com.whatsapp|42|Ada", "text" to "Meet me at the bank at 6")
+            .copy(detail = "App in front: com.whatsapp")
+        val view = c.locked("POCO X7")
+        assertEquals("Aevora request on POCO X7 \u2014 unlock to view", view.title)
+        assertEquals(c.requestId, view.requestId)
+        val shown = view.toString()
+        listOf("Meet me", "whatsapp", "Ada", c.action, "SEND", "text", "key").forEach {
+            assertFalse(it, shown.contains(it))
+        }
+    }
 }
