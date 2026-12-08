@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow SemVer once the first relea
 
 ## Unreleased
 
+## 0.1.4
+
+- fix(android): after an approval card closes, the action waits (up to 3 s) for the screen to settle: a readable app window of another app in front and no agent window focused or active. HyperOS briefly reports the closing card, or no window at all, as in front, which refused approved actions. The checks after the wait are unchanged and still refuse if it never settles.
+- fix(android): the agent starts again after an app update (`MY_PACKAGE_REPLACED`), unless the kill switch is on or the device is not paired.
+
 ## 0.1.3
 
 - fix(android): the app in front is read from the accessibility window list (focused window first, then active; accessibility overlays ignored; no stale fallback). Unreadable windows mean "unknown" and the agent refuses, including for files, notifications and the ChatGPT hand-off.

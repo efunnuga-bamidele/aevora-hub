@@ -24,3 +24,22 @@ class BootReceiver : BroadcastReceiver() {
         }
     }
 }
+
+/**
+ * Starts the agent again after the app is updated (Android stops it for the update), unless the
+ * kill switch is on or the device is not paired.
+ */
+class UpdateReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            val pending = goAsync()
+            Thread {
+                try {
+                    AgentControl.start(context)
+                } finally {
+                    pending.finish()
+                }
+            }.start()
+        }
+    }
+}

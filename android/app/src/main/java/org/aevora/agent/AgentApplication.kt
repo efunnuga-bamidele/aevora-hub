@@ -52,7 +52,7 @@ class AgentApplication : Application() {
     }
     val approvalNotifier: ApprovalNotifier by lazy { ApprovalNotifier(this) { approvals.current() } }
     val notifications by lazy { NotificationsTool(guardian, AndroidNotificationSource(this)) }
-    val screen by lazy { ScreenTools(guardian, AndroidScreenPort(this), AndroidAppLauncher(this), packageName) }
+    val screen by lazy { ScreenTools(guardian, AndroidScreenPort(), AndroidAppLauncher(this), packageName) }
     val shareFolder by lazy { SafShareFolder(this, store) }
     val files by lazy { FilesTool(shareFolder) }
     val audit by lazy { FileAuditLog(File(filesDir, "audit.log")) }

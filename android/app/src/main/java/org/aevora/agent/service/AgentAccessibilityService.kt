@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -225,17 +226,15 @@ private class AndroidScreenNode(private val info: AccessibilityNodeInfo) : Scree
 }
 
 /** [ScreenPort] over the connected [AgentAccessibilityService]; everything fails safe while it is off. */
-class AndroidScreenPort(private val context: Context) : ScreenPort {
+class AndroidScreenPort : ScreenPort {
     private val service get() = AgentAccessibilityService.connected
 
     override fun enabled() = service != null
     override fun windows() = service?.windowList()
     override fun systemWindowActive() = service?.systemWindowActive() ?: true
 
-    override fun settle() {
-        val until = System.currentTimeMillis() + SETTLE_MS
-        while (windows().orEmpty().any { it.pkg == context.packageName } && System.currentTimeMillis() < until) Thread.sleep(100)
-    }
+    override fun uptimeMs() = SystemClock.uptimeMillis()
+    override fun pause(ms: Long) = Thread.sleep(ms)
 
     override fun root(): ScreenNode? = service?.frontRoot()?.let(::AndroidScreenNode)
 
@@ -261,8 +260,6 @@ class AndroidScreenPort(private val context: Context) : ScreenPort {
     override fun capture(maxSide: Int): Capture = service?.screenshot(maxSide) ?: Capture.Failed(ScreenTools.ACCESSIBILITY_OFF)
 
     private companion object {
-        /** How long an approved action waits for the agent's own card to leave the screen. */
-        const val SETTLE_MS = 2_000L
         const val TAP_MS = 50L
         const val SWIPE_MS = 300L
     }

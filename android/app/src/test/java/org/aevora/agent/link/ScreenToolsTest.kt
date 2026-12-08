@@ -412,12 +412,76 @@ class ScreenToolsTest {
 
     @Test
     fun scrollBackHomeAndSettleBeforeActing() {
+        screen.cardClosing {}
         assertEquals(ResultStatus.DONE, runNow(req("scroll", "direction" to s("up"))).status)
+        screen.cardClosing {}
         assertEquals(ResultStatus.ERROR, runNow(req("scroll", "direction" to s("sideways"))).status)
+        screen.cardClosing {}
         runNow(req("back"))
+        screen.cardClosing {}
         runNow(req("home"))
         assertEquals(listOf("scroll up", "back", "home"), screen.acts)
-        assertEquals(4, screen.settles)
+        assertEquals(4, screen.pauses)
+    }
+
+    // --- Settling after a card closes (seen on HyperOS, v0.1.3) ---------------------------------
+
+    private val home = "com.mi.android.globallauncher"
+    private val cardUp = listOf(window(9, "org.aevora.agent", active = true, focused = true, cls = card))
+    private val noneInFront = listOf(window(1, home, active = false, focused = false), window(9, "org.aevora.agent", active = false, focused = false, cls = card))
+    private val homeUp = listOf(window(1, home, active = true, focused = true))
+    private val bankUp = listOf(window(3, "com.chase.bank", active = true, focused = true))
+    private val notes = guardian.tools.getValue("list_notifications")
+    private val openCalculator = req("open_app", "package" to s("com.miui.calculator"))
+
+    @Test
+    fun anApprovedActionWaitsForTheClosingCardAndRunsOnTheLauncher() {
+        screen.steps(cardUp, noneInFront, homeUp)
+        assertEquals(ResultStatus.DONE, tools.run(openCalculator, home, null).status)
+        assertEquals(listOf("com.miui.calculator"), launcher.launched)
+        assertEquals(2 * ScreenTools.SETTLE_POLL_MS, screen.now)
+
+        screen.steps(cardUp, noneInFront, homeUp)
+        assertNull(tools.checkFront(notes))
+        screen.steps(cardUp, noneInFront, homeUp)
+        assertNull(tools.checkSensitiveFront(notes))
+    }
+
+    @Test
+    fun aScreenThatNeverSettlesIsRefusedAfterABoundedWait() {
+        for ((stuck, expected) in listOf(
+            cardUp to ScreenTools.seen(ScreenTools.OWN_SCREEN, "org.aevora.agent/ApprovalActivity"),
+            noneInFront to ScreenTools.seen(ScreenTools.FOREGROUND_UNKNOWN, "no focused or active window (2 listed)"),
+            null to ScreenTools.seen(ScreenTools.FOREGROUND_UNKNOWN, "window list unreadable"),
+        )) {
+            for (check in listOf<() -> ToolOutcome?>({ tools.run(openCalculator, home, null) }, { tools.checkFront(notes) })) {
+                screen.now = 0
+                if (stuck == null) screen.unreadable = true else screen.steps(stuck)
+                assertEquals(expected, reason(check()!!))
+                assertTrue("waited ${screen.now} ms", screen.now in ScreenTools.SETTLE_MS..ScreenTools.SETTLE_MS + ScreenTools.SETTLE_POLL_MS)
+                screen.unreadable = false
+            }
+        }
+        nothingActed()
+    }
+
+    @Test
+    fun aSensitiveAppThatComesUpAsTheCardClosesStillBlocks() {
+        screen.steps(cardUp, bankUp)
+        assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(tools.run(openCalculator, home, null)))
+        screen.steps(cardUp, bankUp)
+        assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(tools.checkFront(notes)!!))
+        screen.steps(cardUp, bankUp)
+        assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(tools.checkSensitiveFront(notes)!!))
+        nothingActed()
+    }
+
+    @Test
+    fun theCheckBeforeACardDoesNotWait() {
+        screen.steps(cardUp, homeUp)
+        assertEquals(ScreenTools.seen(ScreenTools.OWN_SCREEN, "org.aevora.agent/ApprovalActivity"), reason(tools.check("open_app")!!))
+        assertEquals("org.aevora.agent", tools.foreground())
+        assertEquals(0, screen.pauses)
     }
 
     @Test
@@ -459,7 +523,7 @@ class ScreenToolsTest {
     fun aSystemWindowThatComesUpAfterApprovalStopsTheAction() {
         val r = req("tap", "node_id" to n(4))
         val target = tools.aim(r).target
-        screen.onSettle = { screen.systemWindow = true } // the consent dialog came up as the card closed
+        screen.cardClosing { screen.systemWindow = true } // the consent dialog came up as the card closed
         val outcome = tools.run(r, screen.front, target)
         assertEquals(ScreenTools.SYSTEM_WINDOW, reason(outcome))
         nothingActed()
