@@ -160,6 +160,7 @@ SETTINGS_FAMILY = [
     "com.android.packageinstaller", "com.miui.packageinstaller", "com.android.vending",
     "com.google.android.permissioncontroller", "com.android.permissioncontroller",
     "com.google.android.gms", "com.miui.securitycenter",
+    "com.sec.android.app.samsungapps", "com.xiaomi.mipicks",  # Galaxy Store, Xiaomi GetApps
 ]
 
 

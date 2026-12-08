@@ -340,7 +340,7 @@
       {
         "id": "system_settings",
         "packages": {
-          "pattern": "^com\\.android\\.settings$|\\.settings$|packageinstaller|permissioncontroller|^com\\.android\\.vending$|^com\\.google\\.android\\.gms$|^com\\.miui\\.securitycenter$",
+          "pattern": "^com\\.android\\.settings$|\\.settings$|packageinstaller|permissioncontroller|^com\\.android\\.vending$|^com\\.google\\.android\\.gms$|^com\\.miui\\.securitycenter$|^com\\.sec\\.android\\.app\\.samsungapps$|^com\\.xiaomi\\.mipicks$",
           "ignore_case": true
         },
         "tools": [

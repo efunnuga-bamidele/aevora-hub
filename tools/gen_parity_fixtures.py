@@ -128,7 +128,8 @@ SECRET_TEXT_CASES = [
 SCREEN_PACKAGES = [
     "com.android.settings", "com.samsung.android.settings", "com.google.android.packageinstaller",
     "com.miui.packageinstaller", "com.android.vending", "com.google.android.permissioncontroller",
-    "com.google.android.gms", "com.miui.securitycenter", "com.android.systemui", "com.android.keyguard",
+    "com.google.android.gms", "com.miui.securitycenter", "com.sec.android.app.samsungapps", "com.xiaomi.mipicks",
+    "com.android.systemui", "com.android.keyguard",
     "COM.ANDROID.SETTINGS", "com.whatsapp", "com.google.android.gms.maps", "org.example.settingsapp", "",
 ]
 
