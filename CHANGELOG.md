@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow SemVer once the first relea
 
 ## Unreleased
 
+## 0.1.6
+
+- fix(hub): the `screenshot` tool returns the picture as an MCP image plus one text line, no longer the whole result with its ~1.5 MB of base64 as text, which stalled and truncated the Claude connection. A screenshot over 900 KB decoded is an error ("screenshot too large (N KB); update Aevora Agent on the device"). The Hub accepts `image_base64` + `format` and the legacy `png_base64`.
+- fix(android): a screenshot is JPEG (quality 75), long side at most 1080 px (was PNG, 1280 px), and its result is `{package, width, height, format: "jpeg", image_base64}`. The checks around the capture are unchanged.
+
 ## 0.1.5
 
 - fix(android): a large result (a screenshot is about 1 MB) no longer crashes the agent. Android Keystore's Ed25519 accepts only small inputs, so the device now signs its messages with signature scheme v2: `"aevora-sig-v2\n"` + SHA-256 of the canonical JSON (46 bytes). Update the Hub first: it accepts v2 and the old (legacy) signature, so 0.1.4 devices keep working.

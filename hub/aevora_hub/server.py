@@ -7,11 +7,14 @@ pre-checks with the Guardian using the device's last reported preset, so a block
 ask_first goes to the device, which shows the approval card and has the final word.
 """
 import asyncio
+import base64
+import binascii
 import contextlib
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.utilities.types import Image
 from pydantic import Field
 
 from aevora_shared import guardian
@@ -66,6 +69,36 @@ DeviceArg = Annotated[str, Field(description="Paired device name, e.g. phone, ta
 NodeArg = Annotated[int, Field(ge=0, description="Node number from read_screen.")]
 PathArg = Annotated[str, Field(description="Path inside the Aevora Share folder, e.g. notes/a.txt.")]
 Result = dict[str, Any]
+MAX_IMAGE_BYTES = 900 * 1024  # a screenshot's decoded size; more stalls the Claude connection
+
+
+def screenshot_content(device, reply):
+    """A done screenshot as [image, one text line]; the base64 never goes to Claude as text.
+
+    Accepts `image_base64` + `format` (0.1.6+) and the legacy `png_base64`. Anything else
+    (errors, blocked, no image data) comes back unchanged.
+    """
+    body = reply["result"] if reply["status"] == "done" else None
+    if not isinstance(body, dict):
+        return reply
+    if isinstance(body.get("image_base64"), str):
+        encoded, fmt = body["image_base64"], str(body.get("format") or "jpeg").lower()
+    elif isinstance(body.get("png_base64"), str):
+        encoded, fmt = body["png_base64"], "png"
+    else:
+        return reply
+    if fmt not in ("jpeg", "png"):
+        raise ToolError(f"The {device} sent a screenshot in an unknown format.")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise ToolError(f"The {device} sent a screenshot that could not be read.") from None
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ToolError(f"screenshot too large ({len(data) // 1024} KB); "
+                        "update Aevora Agent on the device")
+    size = "x".join(str(body[k]) for k in ("width", "height") if k in body)
+    line = f"{device} screenshot of {body.get('package') or 'the screen'}" + (f", {size}" if size else "")
+    return [Image(data=data, format=fmt).to_image_content(), line]
 
 
 def floor_args(tool, args):
@@ -271,9 +304,9 @@ def device_tools(hub):
         """Phone and tablet only. Read the numbered text nodes on the screen; the device may ask."""
         return await hub.call_device(device, "read_screen", {})
 
-    async def screenshot(device: DeviceArg) -> Result:
+    async def screenshot(device: DeviceArg) -> Result | list:
         """Take a screenshot of the device screen (phone, tablet or laptop); the device asks first."""
-        return await hub.call_device(device, "screenshot", {})
+        return screenshot_content(device, await hub.call_device(device, "screenshot", {}))
 
     async def tap(device: DeviceArg, node_id: NodeArg | None = None,
                   x: Annotated[int, Field(ge=0)] | None = None,

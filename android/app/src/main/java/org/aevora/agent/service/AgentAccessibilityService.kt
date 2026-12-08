@@ -145,7 +145,7 @@ class AgentAccessibilityService : AccessibilityService() {
 
     /**
      * Takes a screenshot of the default display (API 30+), waits (bounded) for it, and returns it
-     * as PNG scaled to at most [maxSide] px on its long side. Android's refusals, a window that
+     * as JPEG (quality 75) scaled to at most [maxSide] px on its long side. Android's refusals, a window that
      * does not allow screenshots among them, come back as [Capture.Failed].
      */
     internal fun screenshot(maxSide: Int): Capture {
@@ -174,9 +174,9 @@ class AgentAccessibilityService : AccessibilityService() {
             hardware.recycle()
             val (w, h) = ScreenTools.scaledSize(full.width, full.height, maxSide)
             val scaled = if (w == full.width && h == full.height) full else Bitmap.createScaledBitmap(full, w, h, true).also { full.recycle() }
-            val png = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            val jpeg = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, 75, it) }.toByteArray()
             scaled.recycle()
-            Capture.Png(png, w, h)
+            Capture.Jpeg(jpeg, w, h)
         }
     }
 

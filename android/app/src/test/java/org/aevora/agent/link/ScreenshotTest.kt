@@ -78,7 +78,8 @@ class ScreenshotTest {
         assertEquals("org.example.chat", body.str("package"))
         assertEquals("576", body.str("width"))
         assertEquals("1280", body.str("height"))
-        assertArrayEquals((screen.shot as Capture.Png).bytes, Base64.getDecoder().decode(body.str("png_base64")))
+        assertEquals("jpeg", body.str("format"))
+        assertArrayEquals((screen.shot as Capture.Jpeg).bytes, Base64.getDecoder().decode(body.str("image_base64")))
     }
 
     @Test
@@ -121,7 +122,7 @@ class ScreenshotTest {
         val r = tools.run(ActionRequest("req-00000009", "dev-a1b2", "screenshot", JsonObject(emptyMap()), "read_device", 1, 0, 120), "org.example.chat", null)
         assertEquals(1, screen.captures)
         assertEquals(ResultStatus.BLOCKED, r.status)
-        assertTrue("png_base64" !in r.body.jsonObject)
+        assertTrue("image_base64" !in r.body.jsonObject)
     }
 
     @Test
@@ -169,14 +170,14 @@ class ScreenshotTest {
     /** The POCO X7 crash (0.1.4): a ~1 MB screenshot result went whole to the Keystore signer. */
     @Test
     fun aLargeScreenshotIsSignedV2AndTheKeystoreSeesAtMost64Bytes() {
-        val png = Random(3).nextBytes(1024 * 1024)
-        screen.shot = Capture.Png(png, 576, 1280)
+        val jpeg = Random(3).nextBytes(1024 * 1024)
+        screen.shot = Capture.Jpeg(jpeg, 576, 1280)
         val id = send()
         deviceKey.inputs.clear()
         assertTrue(approvals.approve(id))
         val r = results().single()
         assertEquals(ResultStatus.DONE, r.status)
-        assertArrayEquals(png, Base64.getDecoder().decode(r.result.jsonObject.str("png_base64")))
+        assertArrayEquals(jpeg, Base64.getDecoder().decode(r.result.jsonObject.str("image_base64")))
         assertTrue(deviceKey.inputs.toString(), deviceKey.inputs.isNotEmpty() && deviceKey.inputs.all { it <= 64 })
         assertNull(store.lastError)
     }
@@ -220,10 +221,10 @@ class ScreenshotTest {
     }
 
     @Test
-    fun scaledToAtMost1280OnTheLongSide() {
-        assertEquals(576 to 1280, ScreenTools.scaledSize(1080, 2400))
-        assertEquals(1280 to 800, ScreenTools.scaledSize(2560, 1600))
+    fun scaledToAtMost1080OnTheLongSide() {
+        assertEquals(486 to 1080, ScreenTools.scaledSize(1080, 2400))
+        assertEquals(1080 to 675, ScreenTools.scaledSize(2560, 1600))
         assertEquals(800 to 600, ScreenTools.scaledSize(800, 600))
-        assertEquals(1280 to 1280, ScreenTools.scaledSize(1800, 1800))
+        assertEquals(1080 to 1080, ScreenTools.scaledSize(1800, 1800))
     }
 }
