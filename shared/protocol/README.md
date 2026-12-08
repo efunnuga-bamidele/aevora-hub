@@ -75,7 +75,7 @@ ActionRequest for this device before Guardian sees it, in this order:
 | Reason | When | Device answers |
 | --- | --- | --- |
 | `lifetime` | `expires_at - issued_at` is negative or above 120 s | `blocked`, reason `lifetime` |
-| `future` | `issued_at` is more than 30 s ahead of the device clock | `blocked`, reason `future` |
+| `future` | `issued_at` is more than 60 s ahead of the device clock (the same 60 s a Heartbeat may be off the Hub clock) | `blocked`, reason `future` |
 | `expired` | the device clock has reached `expires_at` | `expired`, reason `expired` |
 | `before_link_start` | `issued_at` is more than 5 s before the current link session started (the device persists that time; ids seen before a restart are forgotten, so older requests are not run) | `blocked`, reason `before_link_start` |
 | `replayed` | the id was already accepted and has not expired | nothing: dropped unanswered |

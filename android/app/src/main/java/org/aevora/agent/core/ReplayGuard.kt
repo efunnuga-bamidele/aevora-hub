@@ -63,7 +63,7 @@ class ReplayGuard(
         const val MAX_LIFETIME = 120L
 
         /** Seconds issued_at may be ahead of this device's clock. */
-        const val MAX_FUTURE_SKEW = 30L
+        const val MAX_FUTURE_SKEW = 60L
 
         /** Seconds issued_at may be before the link session started. */
         const val LINK_START_GRACE = 5L

@@ -43,8 +43,8 @@ class ReplayGuardTest {
     @Test
     fun futureDatedRefused() {
         val guard = ReplayGuard(clock = Clock(1_765_152_010))
-        guard.accept("req-skew-30s", issued = 1_765_152_040)
-        for (issued in listOf(1_765_152_041L, 1_765_152_010L + 10 * 86_400)) {
+        guard.accept("req-skew-60s", issued = 1_765_152_070)
+        for (issued in listOf(1_765_152_071L, 1_765_152_010L + 10 * 86_400)) {
             refused(ReplayReason.FUTURE) { guard.accept("req-future-$issued", issued = issued) }
         }
     }

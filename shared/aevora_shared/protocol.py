@@ -35,7 +35,7 @@ ENVELOPE_TYPES = {
     "error": "Error",
 }
 MAX_LIFETIME = 120  # seconds an ActionRequest may live (issued_at to expires_at)
-MAX_FUTURE_SKEW = 30  # seconds issued_at may be ahead of the device clock
+MAX_FUTURE_SKEW = 60  # seconds issued_at may be ahead of the device clock (the Heartbeat window too)
 LINK_START_GRACE = 5  # seconds issued_at may be before the link session started
 
 

@@ -165,8 +165,8 @@ def test_over_long_expiry_refused():
 
 def test_future_dated_refused():
     guard = make_guard()  # clock at 1_765_152_010
-    guard.accept(request("req-skew-30s", issued=1_765_152_040))
-    for issued in (1_765_152_041, 1_765_152_010 + 10 * 86400):
+    guard.accept(request("req-skew-60s", issued=1_765_152_070))
+    for issued in (1_765_152_071, 1_765_152_010 + 10 * 86400):
         with pytest.raises(p.ReplayError) as err:
             guard.accept(request(f"req-future-{issued}", issued=issued))
         assert err.value.reason == "future"
