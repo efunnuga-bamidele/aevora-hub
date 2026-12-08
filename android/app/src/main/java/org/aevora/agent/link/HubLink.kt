@@ -47,8 +47,9 @@ class ExecutorScheduler(
  * Heartbeat on connect and every [HEARTBEAT_MS]; each ActionRequest checked (Hub signature, this
  * device, ReplayGuard, Guardian) and answered with a device-signed ActionResult. Runs
  * `device_status`, `list_notifications`, the accessibility tools ([ScreenTools], whose app in
- * front is Guardian's foregroundApp) and the Aevora Share folder tools ([FilesTool]); `delete_file`
- * and `put_file` with overwrite=true always get a card, whatever the preset. Right before any tool
+ * front is Guardian's foregroundApp) and the Aevora Share folder tools ([FilesTool]); `screenshot`
+ * (nothing in it can be hidden), `delete_file` and `put_file` with overwrite=true always get a card,
+ * whatever the preset. Right before any tool
  * runs, the app in front is checked again (a sensitive app or the agent itself refuses it). Guardian's `ask_first` goes to an on-device card
  * ([Approvals]) and is answered when the card is. `list_notifications` and the accessibility
  * tools answer "pick your banking apps first" until the owner has seen the banking-apps picklist. Every request that reaches Guardian gets one
@@ -282,7 +283,7 @@ class HubLink(
         }
     }
 
-    /** `delete_file`, and `put_file` replacing a file, get a card whatever the preset. */
+    /** `screenshot`, `delete_file`, and `put_file` replacing a file, get a card whatever the preset. */
     private fun alwaysAsk(req: ActionRequest): Boolean =
         req.tool in ALWAYS_ASK || (req.tool == FilesTool.PUT_FILE && (req.args["overwrite"] as? JsonPrimitive)?.booleanOrNull == true)
 
@@ -347,7 +348,7 @@ class HubLink(
         val RUNNABLE = setOf(DEVICE_STATUS, NotificationsTool.TOOL) + ScreenTools.TOOLS + FilesTool.TOOLS
 
         /** Tools that get a card even where the preset would allow them (and `put_file` with overwrite=true). */
-        val ALWAYS_ASK = setOf(FilesTool.DELETE_FILE)
+        val ALWAYS_ASK = setOf(ScreenTools.SCREENSHOT, FilesTool.DELETE_FILE)
 
         /** Tools that read or act on what the owner sees: refused until the banking-apps picklist was seen. */
         val PICKLIST_FIRST = setOf(NotificationsTool.TOOL) + ScreenTools.TOOLS

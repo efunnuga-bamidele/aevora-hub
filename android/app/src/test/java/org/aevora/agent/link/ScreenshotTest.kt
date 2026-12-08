@@ -134,10 +134,27 @@ class ScreenshotTest {
     }
 
     @Test
+    fun everyPresetAsksBeforeAScreenshot() {
+        for (preset in listOf("operator", "autopilot")) { // read_device runs at once there, but not a screenshot
+            store.preset = preset
+            val before = screen.captures
+            val id = send()
+            val card = approvals.current()!!
+            assertEquals(id, card.requestId)
+            assertTrue(card.detail!!.endsWith(ScreenTools.SCREENSHOT_WARNING))
+            assertEquals(before, screen.captures)
+            assertEquals(emptyList<ActionResult>(), results().filter { it.id == id })
+            assertTrue(approvals.approve(id))
+            assertEquals(ResultStatus.DONE, results().single { it.id == id }.status)
+        }
+        assertEquals(2, screen.captures)
+    }
+
+    @Test
     fun aRefusedCaptureIsAnError() {
-        store.preset = "operator" // read_device runs at once
+        store.preset = "operator"
         screen.shot = Capture.Failed("the app in front does not allow screenshots")
-        send()
+        assertTrue(approvals.approve(send()))
         val r = results().single()
         assertEquals(ResultStatus.ERROR, r.status)
         assertEquals("the app in front does not allow screenshots", r.reason())
