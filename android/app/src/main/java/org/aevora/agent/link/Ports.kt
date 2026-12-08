@@ -172,11 +172,10 @@ interface ScreenPort {
      * they cannot be read. The app in front is picked from this list alone ([Front.of]).
      */
     fun windows(): List<ScreenWindow>?
-    /**
-     * Waits a short, bounded time for the agent's own approval card to leave the screen, so an
-     * approved action reads or lands on the app underneath, not on the card.
-     */
-    fun settle()
+    /** Milliseconds on a clock that only moves forward (SystemClock.uptimeMillis on the device). */
+    fun uptimeMs(): Long
+    /** Blocks the calling worker thread for [ms]; the wait after an approval card closes polls with it. */
+    fun pause(ms: Long)
     /**
      * True while the active or focused window is a system window (AccessibilityWindowInfo.TYPE_SYSTEM:
      * a SystemUI dialog such as the screen-capture consent or a USB prompt, or the shade). True as

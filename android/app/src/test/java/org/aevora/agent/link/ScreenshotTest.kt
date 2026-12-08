@@ -94,13 +94,12 @@ class ScreenshotTest {
     @Test
     fun reCheckedRightBeforeTheCapture() {
         val id = send()
-        screen.onSettle = { screen.front = "com.chase.bank" } // the bank came up as the card closed
+        screen.cardClosing { screen.front = "com.chase.bank" } // the bank came up as the card closed
         assertTrue(approvals.approve(id))
         assertEquals(ResultStatus.BLOCKED, results().single().status)
         assertEquals(ScreenTools.SENSITIVE_FOREGROUND, results().single().reason())
         assertEquals(0, screen.captures)
 
-        screen.onSettle = {}
         screen.front = "org.example.chat"
         val again = send()
         picklist += "org.example.chat" // ticked as a banking app while the card waited
@@ -127,7 +126,7 @@ class ScreenshotTest {
 
         screen.front = "org.example.chat"
         val id = send()
-        screen.onSettle = { screen.front = "com.android.systemui" } // the shade was pulled down as the card closed
+        screen.cardClosing { screen.front = "com.android.systemui" } // the shade was pulled down as the card closed
         assertTrue(approvals.approve(id))
         assertEquals(ScreenTools.seen(ScreenTools.OFF_LIMITS_SYSTEM_UI, "com.android.systemui"), results().last().reason())
         assertEquals(0, screen.captures)

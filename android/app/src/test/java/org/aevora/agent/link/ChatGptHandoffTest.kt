@@ -172,7 +172,7 @@ class ChatGptHandoffTest {
     fun sensitiveAppInFrontWhenTheCardIsApprovedRefusesTheOpen() {
         screen.on = true
         send(open())
-        screen.onSettle = { screen.front = "com.barclays.android.barclaysmobilebanking" }
+        screen.cardClosing { screen.front = "com.barclays.android.barclaysmobilebanking" }
         approvals.approve("req-00000001")
         assertEquals(ResultStatus.BLOCKED, results().single().status)
         assertEquals(emptyList<String>(), chatgpt.calls)

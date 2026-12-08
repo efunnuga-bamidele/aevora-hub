@@ -200,9 +200,11 @@ class FakeScreen(
 ) : ScreenPort {
     /** Every action that reached the screen, e.g. "tap 50,25", "back". */
     val acts = mutableListOf<String>()
-    var settles = 0
-    /** Runs inside [settle], i.e. after the card was answered and before the re-check. */
-    var onSettle: () -> Unit = {}
+    /** Virtual time in ms: [pause] moves it on and never really sleeps. */
+    var now = 0L
+    var pauses = 0
+    /** Runs inside [pause], i.e. while the screen tools wait for the screen to settle after a card. */
+    var onPause: () -> Unit = {}
     /** Runs inside [capture], i.e. while the screenshot is being taken. */
     var onCapture: () -> Unit = {}
     var shot: Capture = Capture.Png(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()), 576, 1280)
@@ -220,9 +222,34 @@ class FakeScreen(
     override fun windows(): List<ScreenWindow>? =
         if (unreadable) null else windowList ?: listOf(ScreenWindow(1, WindowKind.APPLICATION, active = true, focused = true, pkg = front))
     override fun systemWindowActive() = systemWindow
-    override fun settle() {
-        settles++
-        onSettle()
+    override fun uptimeMs() = now
+    override fun pause(ms: Long) {
+        now += ms
+        pauses++
+        onPause()
+    }
+
+    /**
+     * The window list goes through [steps] one per [pause] (null: the default list of [front]), then
+     * stays on the last one.
+     */
+    fun steps(vararg steps: List<ScreenWindow>?) {
+        var i = 0
+        windowList = steps[0]
+        onPause = { if (i < steps.lastIndex) windowList = steps[++i] }
+    }
+
+    /**
+     * The agent's approval card is still focused; at the first [pause] it has gone (the default list
+     * of [front]) and [then] runs, i.e. as the card closed and before the re-check.
+     */
+    fun cardClosing(then: () -> Unit) {
+        windowList = listOf(ScreenWindow(9, WindowKind.APPLICATION, active = true, focused = true, pkg = "org.aevora.agent", cls = "org.aevora.agent.ui.ApprovalActivity"))
+        onPause = {
+            windowList = null
+            onPause = {}
+            then()
+        }
     }
     override fun root(): ScreenNode? = tree
     override fun tap(x: Int, y: Int) = acts.add("tap $x,$y")

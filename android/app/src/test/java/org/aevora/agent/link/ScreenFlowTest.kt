@@ -169,13 +169,30 @@ class ScreenFlowTest {
     }
 
     @Test
+    fun anApprovedActionRunsOnTheLauncherOnceTheClosingCardHasGone() {
+        // Seen on HyperOS (v0.1.3): after Approve the card stays focused, then nothing is focused, then Home.
+        val home = "com.mi.android.globallauncher"
+        val card = ScreenWindow(9, WindowKind.APPLICATION, active = true, focused = true, pkg = "org.aevora.agent", cls = "org.aevora.agent.ui.ApprovalActivity")
+        screen.front = home
+        val id = send("open_app", "package" to JsonPrimitive("com.miui.calculator"))
+        assertEquals("App in front: $home", approvals.current()?.detail)
+        screen.steps(
+            listOf(card),
+            listOf(ScreenWindow(1, WindowKind.APPLICATION, active = false, focused = false, pkg = home), card.copy(active = false, focused = false)),
+            null,
+        )
+        assertTrue(approvals.approve(id))
+        assertEquals(ResultStatus.DONE, results().single().status)
+        assertEquals(listOf("com.miui.calculator"), launcher.launched)
+    }
+
+    @Test
     fun killBetweenApproveAndTheEndOfTheSettleWaitActsOnNothing() {
         for ((tool, args) in everyTool) {
             val id = send(tool, *args)
             assertEquals(id, approvals.current()?.requestId)
-            screen.onSettle = { store.kill = true } // the tile, the notification's Stop or the app, mid-wait
+            screen.cardClosing { store.kill = true } // the tile, the notification's Stop or the app, mid-wait
             assertTrue(approvals.approve(id))
-            screen.onSettle = {}
             store.kill = false
         }
         val rs = results()

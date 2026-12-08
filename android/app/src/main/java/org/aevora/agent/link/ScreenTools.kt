@@ -83,15 +83,15 @@ class ScreenTools(
 
     /**
      * The re-check right before a tool that is not a screen tool runs (files, notifications): refused
-     * while a sensitive app or the agent itself is in front, after waiting for the agent's own card
-     * to leave. Categories Guardian lets run in front of a sensitive app (`compute`) are not
-     * checked. With accessibility on, an app in front that cannot be read is refused (fail-safe). With
+     * while a sensitive app or the agent itself is in front, after the screen settles ([settle]).
+     * Categories Guardian lets run in front of a sensitive app (`compute`) are not checked. With
+     * accessibility on, an app in front that cannot be read is refused (fail-safe). With
      * accessibility off the app in front is unknown, and these tools, which do not need
      * accessibility, go on as Guardian decided.
      */
     fun checkFront(category: String): ToolOutcome? {
         if (!guardian.blocksInSensitiveApp(category) || !port.enabled()) return null
-        port.settle()
+        settle()
         val front = front()
         return when {
             sensitive(front) -> ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
@@ -104,13 +104,13 @@ class ScreenTools(
 
     /**
      * The re-check right before the ChatGPT hand-off acts, which works in ChatGPT and not on the app
-     * in front: refused only while a sensitive app is in front, after waiting for the agent's own
-     * card to leave. With accessibility off the app in front is unknown, and the hand-off goes on
-     * as Guardian decided.
+     * in front: refused only while a sensitive app is in front, after the screen settles ([settle]).
+     * With accessibility off the app in front is unknown, and the hand-off goes on as Guardian
+     * decided.
      */
     fun checkSensitiveFront(category: String): ToolOutcome? {
         if (!guardian.blocksInSensitiveApp(category) || !port.enabled()) return null
-        port.settle()
+        settle()
         val front = front()
         return when {
             sensitive(front) -> ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
@@ -140,12 +140,12 @@ class ScreenTools(
         ).joinToString("\n")
 
     /**
-     * Runs [req] after waiting for the agent's own card to leave the screen, re-checking the app
-     * in front against [expected], the target against [expectedTarget] and the kill switch
-     * ([halted]) right before acting.
+     * Runs [req] after the screen settles ([settle]), re-checking the app in front against
+     * [expected], the target against [expectedTarget] and the kill switch ([halted]) right before
+     * acting.
      */
     fun run(req: ActionRequest, expected: String, expectedTarget: String?, halted: () -> Boolean = { false }): ToolOutcome {
-        port.settle()
+        settle()
         check(req.tool, expected)?.let { return it }
         if (req.tool == TAP || req.tool == TYPE_TEXT) {
             val aim = aim(req)
@@ -164,6 +164,27 @@ class ScreenTools(
             TYPE_TEXT -> typeText(req.args)
             else -> ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet")
         }
+    }
+
+    /**
+     * After an approval card closes, waits (at most [SETTLE_MS], polling every [SETTLE_POLL_MS]) until
+     * the window list shows a readable application window of another app in front and no window of
+     * the agent's own is focused or active. Right after a card closes, HyperOS still reports the card
+     * as focused, or no focused or active window at all, for a moment. It only waits: whatever the
+     * screen shows when it returns, settled or not, the checks after it decide, unchanged. Not used
+     * before a card is shown.
+     */
+    private fun settle() {
+        if (!port.enabled()) return
+        val until = port.uptimeMs() + SETTLE_MS
+        while (!settled(port.windows()) && port.uptimeMs() < until) port.pause(SETTLE_POLL_MS)
+    }
+
+    private fun settled(windows: List<ScreenWindow>?): Boolean {
+        if (windows == null || windows.any { it.pkg == selfPackage && (it.focused || it.active) }) return false
+        val front = Front.of(windows)
+        return front.pkg.isNotEmpty() && front.pkg != selfPackage &&
+            windows.firstOrNull { it.id == front.windowId }?.kind == WindowKind.APPLICATION
     }
 
     private fun sensitive(pkg: String) = pkg.isNotEmpty() && guardian.isSensitiveApp(pkg, launcher.label(pkg))
@@ -342,6 +363,9 @@ class ScreenTools(
         val TOOLS = setOf(READ_SCREEN, SCREENSHOT, OPEN_APP, TAP, SCROLL, BACK, HOME, TYPE_TEXT)
 
         const val MAX_NODES = 400
+        /** How long an approved action waits, at most, for the screen to settle after its card closes. */
+        const val SETTLE_MS = 3_000L
+        const val SETTLE_POLL_MS = 100L
         /** A screenshot's long side, in px, at most. */
         const val MAX_SIDE = 1280
 

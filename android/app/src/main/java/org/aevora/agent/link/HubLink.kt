@@ -305,9 +305,10 @@ class HubLink(
         if (onShare) files.check(req)?.let { return finish(req, decision, it) }
         if (onHandoff) handoff!!.check(req)?.let { return finish(req, decision, it) }
         // The action runs only while the app decided on here is still in front, aimed as the card
-        // showed; every tool checks the kill switch again right before it acts.
+        // showed; every tool checks the kill switch again right before it acts. A screen tool's
+        // checks run again inside screen.run, once the screen has settled after the card.
         val run = { r: ActionRequest ->
-            gate(r) ?: if (onScreen) {
+            gate(r, screenCheck = false) ?: if (onScreen) {
                 screen.run(r, foreground, aim.target, halted)
             } else if (onHandoff) {
                 // Acts in ChatGPT, not on the app in front: refused only while a sensitive app is in front.
@@ -348,12 +349,14 @@ class HubLink(
 
     /**
      * Refusals that come before any card, checked again at execution: the kill switch on, the
-     * picklist not yet seen, accessibility off, a sensitive app in front.
+     * picklist not yet seen, accessibility off, a sensitive app in front. At execution
+     * ([screenCheck] false) the screen checks are left to ScreenTools.run, which runs them once the
+     * screen has settled after the card.
      */
-    private fun gate(req: ActionRequest): ToolOutcome? {
+    private fun gate(req: ActionRequest, screenCheck: Boolean = true): ToolOutcome? {
         if (store.kill) return ToolOutcome.stopped()
         if (req.tool in PICKLIST_FIRST && !store.picklistSeen) return ToolOutcome.reason(ResultStatus.ERROR, PICKLIST_NOT_SEEN)
-        return if (req.tool in ScreenTools.TOOLS) screen.check(req.tool) else null
+        return if (screenCheck && req.tool in ScreenTools.TOOLS) screen.check(req.tool) else null
     }
 
     /** Sends the answer to a card on the current connection, if there is one. */
