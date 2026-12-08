@@ -71,7 +71,7 @@ class ScreenToolsTest {
                 val outcome = tools.run(r, front, null)
                 assertEquals(r.tool, ResultStatus.BLOCKED, outcome.status)
                 assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(outcome))
-                assertEquals(ResultStatus.BLOCKED, tools.check()!!.status)
+                assertEquals(ResultStatus.BLOCKED, tools.check(r.tool)!!.status)
             }
         }
         nothingActed()
@@ -207,6 +207,65 @@ class ScreenToolsTest {
         assertEquals(ResultStatus.BLOCKED, runNow(req("open_app", "package" to s("com.chase.bank"))).status)
         assertEquals(ResultStatus.BLOCKED, runNow(req("open_app", "package" to s("com.revolut.revolut"))).status)
         assertEquals(listOf("org.example.maps"), launcher.launched)
+    }
+
+    /** Settings, the package installers, Play Store, permission controllers, Play services, MIUI security. */
+    private val settingsFamily = listOf(
+        "com.android.settings", "com.samsung.android.settings", "com.google.android.packageinstaller",
+        "com.android.packageinstaller", "com.miui.packageinstaller", "com.android.vending",
+        "com.google.android.permissioncontroller", "com.android.permissioncontroller",
+        "com.google.android.gms", "com.miui.securitycenter",
+    )
+
+    @Test
+    fun actingToolsRefuseSettingsInstallAndPermissionScreens() {
+        for (front in settingsFamily) {
+            screen.front = front
+            for (r in everyTool.filter { it.tool in setOf("tap", "scroll", "type_text") }) {
+                assertEquals("$front ${r.tool}", ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.check(r.tool)!!)) // decision time
+                val outcome = runNow(r) // execution re-check
+                assertEquals(ResultStatus.BLOCKED, outcome.status)
+                assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(outcome))
+            }
+            assertNull(tools.check("read_screen")) // reading Settings is fine
+            assertNull(tools.check("back"))
+        }
+        nothingActed()
+    }
+
+    @Test
+    fun openAppRefusesSettingsInstallAndPermissionApps() {
+        for (pkg in settingsFamily) {
+            val r = req("open_app", "package" to s(pkg))
+            assertEquals(pkg, ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.aim(r).refused!!)) // decision time
+            assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.run(r, screen.front, null))) // execution
+        }
+        nothingActed()
+    }
+
+    @Test
+    fun theSettingsAppCanStillBeChangedAwayFromWhileOrdinaryAppsAct() {
+        screen.front = "com.android.settings"
+        runNow(req("back"))
+        runNow(req("home"))
+        assertEquals(listOf("back", "home"), screen.acts)
+        screen.front = "com.google.android.gms.maps" // only Play services itself is off-limits
+        assertNull(tools.check("tap"))
+    }
+
+    @Test
+    fun notificationShadeAndLockScreenAreNotRead() {
+        for (front in listOf("com.android.systemui", "com.android.keyguard")) {
+            screen.front = front
+            for (tool in listOf("read_screen", "screenshot")) {
+                assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, reason(tools.check(tool)!!))
+            }
+            val outcome = runNow(req("read_screen"))
+            assertEquals(ResultStatus.BLOCKED, outcome.status)
+            assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, reason(outcome))
+        }
+        assertEquals(0, title.textReads)
+        assertEquals(0, screen.captures)
     }
 
     @Test

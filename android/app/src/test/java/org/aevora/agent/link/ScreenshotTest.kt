@@ -61,7 +61,8 @@ class ScreenshotTest {
         val id = send()
         val card = approvals.current()!!
         assertEquals("Take a screenshot of Chat", card.action)
-        assertEquals("App in front: org.example.chat", card.detail)
+        assertEquals("App in front: org.example.chat\n" + ScreenTools.SCREENSHOT_WARNING, card.detail)
+        assertEquals("Nothing in a screenshot is hidden. Check the screen before you approve.", ScreenTools.SCREENSHOT_WARNING)
         assertEquals(0, screen.captures)
         assertTrue(approvals.approve(id))
         val r = results().single()
@@ -115,6 +116,21 @@ class ScreenshotTest {
         assertEquals(1, screen.captures)
         assertEquals(ResultStatus.BLOCKED, r.status)
         assertTrue("png_base64" !in r.body.jsonObject)
+    }
+
+    @Test
+    fun theNotificationShadeIsNeverCaptured() {
+        screen.front = "com.android.systemui"
+        send()
+        assertNull(approvals.current())
+        assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, results().single().reason())
+
+        screen.front = "org.example.chat"
+        val id = send()
+        screen.onSettle = { screen.front = "com.android.systemui" } // the shade was pulled down as the card closed
+        assertTrue(approvals.approve(id))
+        assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, results().last().reason())
+        assertEquals(0, screen.captures)
     }
 
     @Test

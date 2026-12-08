@@ -129,6 +129,65 @@ def test_ordinary_text_not_secret(text):
     assert g.decide("type_text", "operator", args={"text": text}) == "ask_first"
 
 
+OTP_TEXTS = [
+    "G-482913 is your Google verification code.", "482913 is your WhatsApp code",
+    "Your code: 482913", "Your Monzo login code is 482913", "PIN 4821", "code is 482913",
+    "OTP 123-456", "Use 2FA token 1234 5678",
+]
+NOT_OTP_TEXTS = [
+    "Meeting at 1430", "£25.00", "+44 7700 900123", "Call 0800 123 4567 to verify",
+    "Your code expires on 2026-12-08", "verify payment of £1250.00", "Postcode NE31 1AB",
+]
+
+
+@pytest.mark.parametrize("text", OTP_TEXTS)
+def test_one_time_codes_are_secret_in_either_order(text):
+    assert g.looks_secret(text)
+
+
+@pytest.mark.parametrize("text", NOT_OTP_TEXTS)
+def test_times_prices_dates_and_phone_numbers_are_not_codes(text):
+    assert not g.looks_secret(text)
+
+
+def test_otp_patterns_are_hub_origin_and_echo_patterns_unchanged():
+    assert g.TAXONOMY["secret_text"]["otp_patterns"]["origin"] == "hub"
+    assert not g.SECRET_WORD.search("482913 is your WhatsApp code")  # ECHO's, as ported
+
+
+SETTINGS_FAMILY = [
+    "com.android.settings", "com.samsung.android.settings", "com.google.android.packageinstaller",
+    "com.android.packageinstaller", "com.miui.packageinstaller", "com.android.vending",
+    "com.google.android.permissioncontroller", "com.android.permissioncontroller",
+    "com.google.android.gms", "com.miui.securitycenter",
+]
+
+
+@pytest.mark.parametrize("package", SETTINGS_FAMILY)
+def test_settings_install_and_permission_screens_refuse_acting_tools(package):
+    for tool in ("open_app", "tap", "scroll", "type_text"):
+        assert g.screen_off_limits(tool, package) == "settings, install and permission screens are off-limits"
+    for tool in ("read_screen", "back", "home"):
+        assert g.screen_off_limits(tool, package) is None
+
+
+@pytest.mark.parametrize("package", ["com.android.systemui", "com.android.keyguard"])
+def test_notification_shade_and_lock_screen_refuse_reads(package):
+    for tool in ("read_screen", "screenshot"):
+        assert g.screen_off_limits(tool, package) == "notification shade and lock screen are off-limits"
+
+
+@pytest.mark.parametrize("package", ["com.whatsapp", "com.google.android.gms.maps", "org.example.settingsapp", ""])
+def test_ordinary_apps_are_not_off_limits(package):
+    for tool in ("open_app", "tap", "scroll", "type_text", "read_screen", "screenshot"):
+        assert g.screen_off_limits(tool, package) is None
+
+
+def test_off_limits_rules_name_known_tools():
+    for rule in g.TAXONOMY["screen_off_limits"]["rules"]:
+        assert set(rule["tools"]) <= set(g.TOOLS), rule["id"]
+
+
 def test_no_disk_category():
     pattern = re.compile(r"disk|partition|format|mount", re.I)
     for c in g.TAXONOMY["categories"]:

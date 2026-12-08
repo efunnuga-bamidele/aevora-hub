@@ -300,6 +300,20 @@
     "credential": {
       "pattern": "\\bsk-[A-Za-z0-9_-]{16,}|\\bghp_[A-Za-z0-9]{20,}|\\bAIza[0-9A-Za-z_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\\b(?:password|passwd|secret|token)\\s*=\\s*\\S+",
       "ignore_case": true
+    },
+    "otp_patterns": {
+      "origin": "hub",
+      "note": "One-time codes in either order: a 4-8 digit code (or 3-4 + 3-4 digits split by a space or dash) within 40 characters before or after code, OTP, one-time, passcode, PIN, verification, verify, 2FA or token. Digits joined to a longer number, a price, a time or a date by . , : / space or dash are not a code. ECHO's secret_word only matches the keyword first; it stays as ported.",
+      "patterns": [
+        {
+          "pattern": "\\b(?:codes?|otp|one[- ]?time|passcodes?|pins?|verification|verify|2fa|tokens?)\\b.{0,40}?(?<![\\d£$€])(?<![\\d£$€][.,:/ -])(?:\\d{3,4}[ -]\\d{3,4}|\\d{4,8})(?![.,:/ -]?\\d)",
+          "ignore_case": true
+        },
+        {
+          "pattern": "(?<![\\d£$€])(?<![\\d£$€][.,:/ -])(?:\\d{3,4}[ -]\\d{3,4}|\\d{4,8})(?![.,:/ -]?\\d).{0,40}?\\b(?:codes?|otp|one[- ]?time|passcodes?|pins?|verification|verify|2fa|tokens?)\\b",
+          "ignore_case": true
+        }
+      ]
     }
   },
   "tools": {
@@ -318,5 +332,37 @@
     "put_file": "file_write",
     "reply_notification": "send",
     "delete_file": "delete"
+  },
+  "screen_off_limits": {
+    "origin": "hub",
+    "note": "Android screens the screen tools may not use, checked against the app in front (and open_app's package) at decision time and again right before acting. Reading Settings is fine; acting on it is not, so settings, installs and permissions stay with the owner.",
+    "rules": [
+      {
+        "id": "system_settings",
+        "packages": {
+          "pattern": "^com\\.android\\.settings$|\\.settings$|packageinstaller|permissioncontroller|^com\\.android\\.vending$|^com\\.google\\.android\\.gms$|^com\\.miui\\.securitycenter$",
+          "ignore_case": true
+        },
+        "tools": [
+          "open_app",
+          "tap",
+          "scroll",
+          "type_text"
+        ],
+        "reason": "settings, install and permission screens are off-limits"
+      },
+      {
+        "id": "system_ui",
+        "packages": {
+          "pattern": "^com\\.android\\.systemui$|keyguard|lockscreen",
+          "ignore_case": true
+        },
+        "tools": [
+          "read_screen",
+          "screenshot"
+        ],
+        "reason": "notification shade and lock screen are off-limits"
+      }
+    ]
   }
 }

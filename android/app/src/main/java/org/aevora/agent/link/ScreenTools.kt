@@ -15,8 +15,12 @@ import org.aevora.agent.guardian.Guardian
  * Every tool, at dispatch ([check]) and again right before it acts ([run]), is refused while
  * accessibility is off, while the app in front is unknown, sensitive (taxonomy heuristic or the
  * owner's picklist, through [Guardian.isSensitiveApp]) or the agent itself, and at execution when
- * the app in front is no longer the one the request was decided for. `tap` and `type_text` also
- * refuse to act when their target no longer reads as it did on the approval card.
+ * the app in front is no longer the one the request was decided for. The taxonomy's
+ * `screen_off_limits` ([Guardian.screenOffLimits]) is checked at the same two points: `open_app`,
+ * `tap`, `scroll` and `type_text` never act on settings, install or permission screens (nor does
+ * `open_app` open them), and `read_screen` and `screenshot` never read the notification shade or
+ * the lock screen. `tap` and `type_text` also refuse to act when their target no longer reads as
+ * it did on the approval card.
  *
  * Node ids are positions in `read_screen`'s list (pre-order, visible text, editable and password
  * nodes only, at most [MAX_NODES]). Password fields are never read or typed into; secret-looking
@@ -39,23 +43,25 @@ class ScreenTools(
     fun foreground(): String = if (port.enabled()) port.foreground() else ""
 
     /**
-     * The checks every screen tool passes: null when it may go on. [expected] is the app that
+     * The checks every screen tool passes: null when [tool] may go on. [expected] is the app that
      * was in front when the request was decided; null at dispatch.
      */
-    fun check(expected: String? = null): ToolOutcome? {
+    fun check(tool: String, expected: String? = null): ToolOutcome? {
         if (!port.enabled()) return ToolOutcome.reason(ResultStatus.ERROR, ACCESSIBILITY_OFF)
         val fg = port.foreground()
         if (fg.isEmpty()) return ToolOutcome.reason(ResultStatus.ERROR, FOREGROUND_UNKNOWN)
         if (sensitive(fg)) return ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
         if (fg == selfPackage) return ToolOutcome.reason(ResultStatus.BLOCKED, OWN_SCREEN)
+        guardian.screenOffLimits(tool, fg)?.let { return ToolOutcome.reason(ResultStatus.BLOCKED, it) }
         if (expected != null && fg != expected) return ToolOutcome.reason(ResultStatus.DENIED, FOREGROUND_CHANGED)
         return null
     }
 
-    /** The target of `tap` or `type_text` on the screen now; other tools have none. */
+    /** The target of `tap` or `type_text` on the screen now; `open_app` is refused here for an off-limits package. */
     fun aim(req: ActionRequest): Aim = when (req.tool) {
         TAP -> aimTap(req.args)
         TYPE_TEXT -> aimTypeText(req.args)
+        OPEN_APP -> Aim(null, offLimitsTarget(req.args))
         else -> Aim(null, null)
     }
 
@@ -63,9 +69,13 @@ class ScreenTools(
     fun cardAction(tool: String, foreground: String): String? =
         if (tool == SCREENSHOT) "Take a screenshot of ${launcher.label(foreground).ifEmpty { foreground }}" else null
 
-    /** The approval card's extra line: the app in front and the target, if any. */
-    fun cardDetail(foreground: String, target: String?): String =
-        listOfNotNull("App in front: $foreground", target?.let { "Target: $it" }).joinToString("\n")
+    /** The approval card's extra lines: the app in front, the target if any, and for a screenshot a warning. */
+    fun cardDetail(tool: String, foreground: String, target: String?): String =
+        listOfNotNull(
+            "App in front: $foreground",
+            target?.let { "Target: $it" },
+            SCREENSHOT_WARNING.takeIf { tool == SCREENSHOT },
+        ).joinToString("\n")
 
     /**
      * Runs [req] after waiting for the agent's own card to leave the screen, re-checking the app
@@ -73,7 +83,7 @@ class ScreenTools(
      */
     fun run(req: ActionRequest, expected: String, expectedTarget: String?): ToolOutcome {
         port.settle()
-        check(expected)?.let { return it }
+        check(req.tool, expected)?.let { return it }
         if (req.tool == TAP || req.tool == TYPE_TEXT) {
             val aim = aim(req)
             aim.refused?.let { return it }
@@ -114,7 +124,7 @@ class ScreenTools(
     /** Called right after [run]'s re-check, so nothing else runs between the check and the capture. */
     private fun screenshot(fg: String): ToolOutcome {
         val shot = port.capture(MAX_SIDE)
-        check(fg)?.let { return it } // another or a sensitive app came up while it was taken: discard it
+        check(SCREENSHOT, fg)?.let { return it } // another, a sensitive or an off-limits app came up while it was taken: discard it
         return when (shot) {
             is Capture.Failed -> ToolOutcome.reason(ResultStatus.ERROR, shot.reason)
             is Capture.Png -> ToolOutcome(
@@ -132,8 +142,13 @@ class ScreenTools(
     private fun openApp(args: JsonObject): ToolOutcome {
         val pkg = string(args, "package") ?: return bad("open_app needs package")
         if (pkg == selfPackage || sensitive(pkg)) return ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_APP)
+        offLimitsTarget(args)?.let { return it }
         return if (launcher.launch(pkg)) done() else ToolOutcome.reason(ResultStatus.ERROR, "no app to open with that package")
     }
+
+    /** `open_app` aimed at a settings, install or permission app: refused. */
+    private fun offLimitsTarget(args: JsonObject): ToolOutcome? =
+        string(args, "package")?.let { guardian.screenOffLimits(OPEN_APP, it) }?.let { ToolOutcome.reason(ResultStatus.BLOCKED, it) }
 
     private fun tap(args: JsonObject): ToolOutcome {
         val id = int(args, "node_id")
@@ -234,6 +249,13 @@ class ScreenTools(
             return maxOf(1, Math.round(width * scale).toInt()) to maxOf(1, Math.round(height * scale).toInt())
         }
         const val HIDDEN = "[hidden]"
+
+        /** The taxonomy's `screen_off_limits` reasons (shared/guardian/taxonomy.json). */
+        const val OFF_LIMITS_SETTINGS = "settings, install and permission screens are off-limits"
+        const val OFF_LIMITS_SYSTEM_UI = "notification shade and lock screen are off-limits"
+
+        /** The screenshot card's last line: redaction cannot reach pixels. */
+        const val SCREENSHOT_WARNING = "Nothing in a screenshot is hidden. Check the screen before you approve."
 
         const val ACCESSIBILITY_OFF = "accessibility is off"
         const val FOREGROUND_UNKNOWN = "the app in front is unknown"

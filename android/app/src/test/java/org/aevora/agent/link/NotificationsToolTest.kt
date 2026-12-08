@@ -44,6 +44,19 @@ class NotificationsToolTest {
     }
 
     @Test
+    fun oneTimeCodesAreHiddenWhicheverWayRoundTheyAreWritten() {
+        source.items += listOf(
+            n("com.google.android.gm", "Gmail", "G-482913 is your Google verification code.", key = "k1"),
+            n("com.whatsapp", "WhatsApp", "482913 is your WhatsApp code", key = "k2"),
+            n("org.example.mail", "Mail", "Your Monzo login code is 482913", title = "PIN 4821", key = "k3"),
+            n("org.example.cal", "Calendar", "Meeting at 1430", title = "£25.00", key = "k4"),
+        )
+        val shown = listed()
+        assertEquals(listOf("[hidden]", "[hidden]", "[hidden]", "Meeting at 1430"), shown.map { it.str("text") })
+        assertEquals(listOf("Hello", "Hello", "[hidden]", "£25.00"), shown.map { it.str("title") })
+    }
+
+    @Test
     fun picklistChangesApplyAtOnce() {
         source.items += n("co.uk.getmondo", "Monzo", "Coffee £3")
         assertEquals(1, listed().size)

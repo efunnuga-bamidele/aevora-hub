@@ -263,7 +263,7 @@ class HubLink(
                 else -> runTool(r)
             }
         }
-        val detail = if (onScreen) screen.cardDetail(foreground, aim.target) else if (onShare) files.cardDetail(req) else null
+        val detail = if (onScreen) screen.cardDetail(req.tool, foreground, aim.target) else if (onShare) files.cardDetail(req) else null
         val action = if (onScreen) screen.cardAction(req.tool, foreground) else null
         return when {
             decision == Decision.ALLOW -> finish(req, decision, run(req))
@@ -282,7 +282,7 @@ class HubLink(
     /** Refusals that come before any card: the picklist not yet seen, accessibility off, a sensitive app in front. */
     private fun gate(req: ActionRequest): ToolOutcome? {
         if (req.tool in PICKLIST_FIRST && !store.picklistSeen) return ToolOutcome.reason(ResultStatus.ERROR, PICKLIST_NOT_SEEN)
-        return if (req.tool in ScreenTools.TOOLS) screen.check() else null
+        return if (req.tool in ScreenTools.TOOLS) screen.check(req.tool) else null
     }
 
     /** Sends the answer to a card on the current connection, if there is one. */

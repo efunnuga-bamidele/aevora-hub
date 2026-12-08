@@ -117,6 +117,19 @@ SECRET_TEXT_CASES = [
     "\U0001d7d2\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf"
     "\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf",
     "PIN is 1234", "pin　:　1234",
+    "G-482913 is your Google verification code.", "482913 is your WhatsApp code",
+    "Your code: 482913", "Your Monzo login code is 482913", "PIN 4821", "code is 482913",
+    "OTP 123-456", "Use 2FA token 1234 5678", "Code:482913", "one-time passcode ٤٨٢٩١٣",
+    "Meeting at 1430", "£25.00", "+44 7700 900123", "Call 0800 123 4567 to verify",
+    "Your code expires on 2026-12-08", "verify payment of £1250.00", "Postcode NE31 1AB",
+    "Meeting at 14:30, PIN reminder",
+]
+
+SCREEN_PACKAGES = [
+    "com.android.settings", "com.samsung.android.settings", "com.google.android.packageinstaller",
+    "com.miui.packageinstaller", "com.android.vending", "com.google.android.permissioncontroller",
+    "com.google.android.gms", "com.miui.securitycenter", "com.android.systemui", "com.android.keyguard",
+    "COM.ANDROID.SETTINGS", "com.whatsapp", "com.google.android.gms.maps", "org.example.settingsapp", "",
 ]
 
 
@@ -195,6 +208,8 @@ def build():
         "canonical_refused": refused,
         "sensitive_apps": [{"app": a, "sensitive": g.is_sensitive_app(a)} for a in APP_CASES],
         "secret_text": [{"text": t, "secret": g.looks_secret(t)} for t in SECRET_TEXT_CASES],
+        "screen_off_limits": [{"tool": t, "package": pkg, "reason": g.screen_off_limits(t, pkg)}
+                              for pkg in SCREEN_PACKAGES for t in sorted(g.TOOLS)],
         "decisions": decisions,
         "unknown": [{"category": "format_disk", "preset": "assistant"},
                     {"category": "compute", "preset": "yolo"}],
