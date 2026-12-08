@@ -4,7 +4,7 @@ import pytest
 from fastmcp import Client
 
 from aevora_hub import state
-from aevora_hub.server import DESCRIPTIONS, DEVICE_TOOLS, NOT_YET_ON_DEVICES, NOTE, OFF
+from aevora_hub.server import DEVICE_TOOLS, NOT_YET_ON_DEVICES, NOTE, OFF, device_tools
 from aevora_shared import guardian
 
 from conftest import make_hub, paired
@@ -12,6 +12,11 @@ from conftest import make_hub, paired
 EXPECTED = sorted(["list_devices", "get_audit", "device_status", "list_notifications", "open_app",
                    "read_screen", "tap", "scroll", "back", "home", "type_text", "list_files",
                    "get_file", "put_file", "delete_file", "screenshot"])
+
+VALID = {"open_app": {"package": "com.example"}, "tap": {"node_id": 1},
+         "scroll": {"direction": "down"}, "type_text": {"node_id": 1, "text": "hi"},
+         "get_file": {"path": "a.txt"}, "delete_file": {"path": "a.txt"},
+         "put_file": {"path": "a.txt", "base64": "aGk="}}
 
 
 def _text(result):
@@ -24,14 +29,18 @@ async def test_tools_listed(mcp):
     names = sorted(t.name for t in tools)
     print("MCP tools:", len(names), names)
     assert names == EXPECTED
+    required = {t.name: t.input_schema["required"] for t in tools if t.name in DEVICE_TOOLS}
+    assert all(r[0] == "device" for r in required.values())
+    assert required["type_text"] == ["device", "node_id", "text"]
+    assert required["put_file"] == ["device", "path", "base64"]
+    assert required["tap"] == ["device"]
     for t in tools:
-        if t.name in DEVICE_TOOLS:
-            assert t.input_schema["required"] == ["device"]
+        assert t.description and "\n" not in t.description.strip(), t.name
 
 
 def test_device_tools_follow_taxonomy():
     assert set(DEVICE_TOOLS) == set(guardian.TOOLS) - NOT_YET_ON_DEVICES
-    assert set(DESCRIPTIONS) == set(DEVICE_TOOLS)
+    assert sorted(fn.__name__ for fn in device_tools(None)) == sorted(DEVICE_TOOLS)
 
 
 async def test_device_tool_round_trip_through_mcp(hub, mcp):
@@ -64,7 +73,8 @@ async def test_kill_refuses_every_tool(tmp_path):
     try:
         async with Client(build_server(hub)) as client:
             for name in EXPECTED:
-                args = {} if name in ("list_devices", "get_audit") else {"device": "phone"}
+                args = {} if name in ("list_devices", "get_audit") else {"device": "phone",
+                                                                         **VALID.get(name, {})}
                 result = await client.call_tool(name, args, raise_on_error=False)
                 assert result.is_error and _text(result) == OFF, name
         with pytest.raises(asyncio.TimeoutError):
@@ -77,15 +87,15 @@ async def test_kill_refuses_every_tool(tmp_path):
 
 
 @pytest.mark.parametrize("tool,args,preset", [
-    ("type_text", {"text": "4111 1111 1111 1111"}, "assistant"),  # card number: secret floor
-    ("type_text", {"text": "my PIN is 4821"}, "autopilot"),
+    ("type_text", {"node_id": 3, "text": "4111 1111 1111 1111"}, "assistant"),  # secret floor
+    ("type_text", {"node_id": 3, "text": "my PIN is 4821"}, "autopilot"),
     ("open_app", {"package": "com.example"}, "conversation"),     # preset blocks above tier 0
 ])
 async def test_hub_precheck_blocks_before_device(hub, mcp, tool, args, preset):
     device = await paired(hub, preset=preset)
     try:
         async with Client(mcp) as client:
-            result = await client.call_tool(tool, {"device": "phone", "args": args},
+            result = await client.call_tool(tool, {"device": "phone", **args},
                                             raise_on_error=False)
         assert result.is_error and "Blocked by the Hub's Guardian" in _text(result)
         with pytest.raises(asyncio.TimeoutError):
@@ -127,3 +137,45 @@ async def test_timeout_through_mcp(tmp_path):
         await hub.link.stop()
     assert result.is_error and "No answer on the phone within 1 second" in _text(result)
     assert "Do not retry unless the user asks" in _text(result)
+
+
+async def test_typed_args_reach_the_device_as_its_args_object(hub, mcp):
+    device = await paired(hub)
+    answering = asyncio.create_task(device.answer_one())
+    try:
+        async with Client(mcp) as client:
+            result = await client.call_tool("tap", {"device": "phone", "x": 10, "y": 20})
+        req = await answering
+    finally:
+        await device.ws.close()
+    assert req["args"] == {"x": 10, "y": 20}  # unset node_id is left out, not sent as null
+    assert result.structured_content["status"] == "done"
+
+
+async def test_wrong_arg_type_refused_before_the_device(hub, mcp):
+    device = await paired(hub)
+    try:
+        async with Client(mcp) as client:
+            result = await client.call_tool("scroll", {"device": "phone", "direction": "sideways"},
+                                            raise_on_error=False)
+        assert result.is_error
+        with pytest.raises(asyncio.TimeoutError):
+            await device.recv(timeout=0.2)
+    finally:
+        await device.ws.close()
+
+
+async def test_switching_off_cancels_a_pending_request(hub, mcp):
+    device = await paired(hub)  # never answers: the request waits on its approval card
+    try:
+        async with Client(mcp) as client:
+            call = asyncio.create_task(client.call_tool("home", {"device": "phone"},
+                                                        raise_on_error=False))
+            await device.recv()  # the request reached the device and is pending
+            state.set_off(hub.state_dir, True)
+            result = await asyncio.wait_for(call, 5)
+    finally:
+        await device.ws.close()
+    assert result.is_error and "the pending request was cancelled" in _text(result)
+    assert hub.link.pending == {}
+    assert hub.audit.recent(1)[0]["status"] == "cancelled_hub_off"
