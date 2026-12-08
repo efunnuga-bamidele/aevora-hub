@@ -29,6 +29,7 @@ class LinkSlotTest {
             HubLink(
                 store, BcSigner.generate(), KeyPath.WRAPPED, guardian, sockets, scheduler, clock, FakeStatus(), "t",
                 approvals, NotificationsTool(guardian, FakeNotifications()),
+                ScreenTools(guardian, FakeScreen(on = false), FakeLauncher(), "org.aevora.agent"),
             ).also { made += it }
         } to made
     }

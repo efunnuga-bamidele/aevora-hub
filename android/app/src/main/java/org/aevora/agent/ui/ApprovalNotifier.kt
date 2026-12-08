@@ -15,7 +15,9 @@ import org.aevora.agent.link.Clock
 /**
  * Shows the current approval card: a heads-up notification on the "Approvals" channel that opens
  * [ApprovalActivity], with a full-screen intent too when Android allows one. The card itself is
- * never answered from the notification. Its lock-screen version names no action, app or text.
+ * never answered from the notification. The notification names no action, app or text, so it
+ * shows nothing on the lock screen whatever the owner's lock-screen settings are; the details are
+ * in [ApprovalActivity] once the device is unlocked.
  */
 class ApprovalNotifier(private val context: Context, private val current: () -> ApprovalCard?) {
     private val state = MutableStateFlow<ApprovalCard?>(null)
@@ -39,14 +41,14 @@ class ApprovalNotifier(private val context: Context, private val current: () -> 
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val waitMs = (next.deadline - Clock.SYSTEM.now()).coerceAtLeast(1) * 1000
+        val title = next.locked(Build.MODEL).title
         val lockScreen = Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("Aevora Agent needs your approval")
+            .setContentTitle(title)
             .build()
         val builder = Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("Approve? ${next.action}")
-            .setContentText(next.target ?: "${next.category} (tier ${next.tier})")
+            .setContentTitle(title)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(lockScreen)

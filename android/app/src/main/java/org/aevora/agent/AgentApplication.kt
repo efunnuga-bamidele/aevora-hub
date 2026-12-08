@@ -19,8 +19,11 @@ import org.aevora.agent.link.ExecutorScheduler
 import org.aevora.agent.link.LinkState
 import org.aevora.agent.link.NotificationsTool
 import org.aevora.agent.link.Pairing
+import org.aevora.agent.link.ScreenTools
 import org.aevora.agent.link.SchemaRules
+import org.aevora.agent.service.AndroidAppLauncher
 import org.aevora.agent.service.AndroidNotificationSource
+import org.aevora.agent.service.AndroidScreenPort
 import org.aevora.agent.ui.ApprovalNotifier
 
 /** Process-wide singletons. The Keystore and DataStore are touched lazily, off the main thread. */
@@ -39,6 +42,7 @@ class AgentApplication : Application() {
     }
     val approvalNotifier: ApprovalNotifier by lazy { ApprovalNotifier(this) { approvals.current() } }
     val notifications by lazy { NotificationsTool(guardian, AndroidNotificationSource(this)) }
+    val screen by lazy { ScreenTools(guardian, AndroidScreenPort(this), AndroidAppLauncher(this), packageName) }
     val audit by lazy { FileAuditLog(File(filesDir, "audit.log")) }
 
     /** The running link's state, for the screen and the tile. */

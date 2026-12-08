@@ -61,7 +61,7 @@ class AgentService : Service() {
         val key = app.deviceKey
         return HubLink(
             app.store, key.signer, key.path, app.guardian, OkHttpSockets(), worker, Clock.SYSTEM,
-            AndroidDeviceStatus(this), app.appVersion, app.approvals, app.notifications, app.audit,
+            AndroidDeviceStatus(this), app.appVersion, app.approvals, app.notifications, app.screen, app.audit,
             log = { Log.i(TAG, it) },
             onState = { state ->
                 app.linkState.value = state

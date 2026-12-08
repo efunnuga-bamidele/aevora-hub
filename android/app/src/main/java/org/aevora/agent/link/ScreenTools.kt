@@ -1,0 +1,215 @@
+package org.aevora.agent.link
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import org.aevora.agent.core.ActionRequest
+import org.aevora.agent.core.ResultStatus
+import org.aevora.agent.guardian.Guardian
+
+/**
+ * The accessibility tools: `read_screen`, `open_app`, `tap`, `scroll`, `back`, `home` and
+ * `type_text`. The app in front is the authoritative foreground for Guardian ([foreground]).
+ *
+ * Every tool, at dispatch ([check]) and again right before it acts ([run]), is refused while
+ * accessibility is off, while the app in front is unknown, sensitive (taxonomy heuristic or the
+ * owner's picklist, through [Guardian.isSensitiveApp]) or the agent itself, and at execution when
+ * the app in front is no longer the one the request was decided for. `tap` and `type_text` also
+ * refuse to act when their target no longer reads as it did on the approval card.
+ *
+ * Node ids are positions in `read_screen`'s list (pre-order, visible text, editable and password
+ * nodes only, at most [MAX_NODES]). Password fields are never read or typed into; secret-looking
+ * text is replaced by "[hidden]".
+ */
+class ScreenTools(
+    private val guardian: Guardian,
+    private val port: ScreenPort,
+    private val launcher: AppLauncher,
+    private val selfPackage: String,
+) {
+    /** A listed node: its id, the node, and its text as shown (null for a password field). */
+    private class Found(val id: Int, val node: ScreenNode, val text: String?)
+
+    /** What `tap` or `type_text` is aimed at: the card's target text, or why there is none. */
+    class Aim(val target: String?, val refused: ToolOutcome?)
+
+    /** For Guardian's foregroundApp: the app in front, or "" while accessibility is off. */
+    fun foreground(): String = if (port.enabled()) port.foreground() else ""
+
+    /**
+     * The checks every screen tool passes: null when it may go on. [expected] is the app that
+     * was in front when the request was decided; null at dispatch.
+     */
+    fun check(expected: String? = null): ToolOutcome? {
+        if (!port.enabled()) return ToolOutcome.reason(ResultStatus.ERROR, ACCESSIBILITY_OFF)
+        val fg = port.foreground()
+        if (fg.isEmpty()) return ToolOutcome.reason(ResultStatus.ERROR, FOREGROUND_UNKNOWN)
+        if (sensitive(fg)) return ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
+        if (fg == selfPackage) return ToolOutcome.reason(ResultStatus.BLOCKED, OWN_SCREEN)
+        if (expected != null && fg != expected) return ToolOutcome.reason(ResultStatus.DENIED, FOREGROUND_CHANGED)
+        return null
+    }
+
+    /** The target of `tap` or `type_text` on the screen now; other tools have none. */
+    fun aim(req: ActionRequest): Aim = when (req.tool) {
+        TAP -> aimTap(req.args)
+        TYPE_TEXT -> aimTypeText(req.args)
+        else -> Aim(null, null)
+    }
+
+    /** The approval card's extra line: the app in front and the target, if any. */
+    fun cardDetail(foreground: String, target: String?): String =
+        listOfNotNull("App in front: $foreground", target?.let { "Target: $it" }).joinToString("\n")
+
+    /**
+     * Runs [req] after waiting for the agent's own card to leave the screen, re-checking the app
+     * in front against [expected] and the target against [expectedTarget] right before acting.
+     */
+    fun run(req: ActionRequest, expected: String, expectedTarget: String?): ToolOutcome {
+        port.settle()
+        check(expected)?.let { return it }
+        if (req.tool == TAP || req.tool == TYPE_TEXT) {
+            val aim = aim(req)
+            aim.refused?.let { return it }
+            if (aim.target != expectedTarget) return ToolOutcome.reason(ResultStatus.DENIED, SCREEN_CHANGED)
+        }
+        return when (req.tool) {
+            READ_SCREEN -> readScreen(expected)
+            OPEN_APP -> openApp(req.args)
+            TAP -> tap(req.args)
+            SCROLL -> scroll(req.args)
+            BACK -> acted(port.back())
+            HOME -> acted(port.home())
+            TYPE_TEXT -> typeText(req.args)
+            else -> ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet")
+        }
+    }
+
+    private fun sensitive(pkg: String) = guardian.isSensitiveApp(pkg, launcher.label(pkg))
+
+    private fun readScreen(fg: String): ToolOutcome {
+        val (found, truncated) = collect(MAX_NODES)
+        val nodes = found.map { f ->
+            val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>("id" to JsonPrimitive(f.id))
+            f.text?.let { fields["text"] = JsonPrimitive(it) }
+            val b = f.node.bounds
+            fields["bounds"] = JsonArray(listOf(b.left, b.top, b.right, b.bottom).map { JsonPrimitive(it) })
+            fields["editable"] = JsonPrimitive(f.node.editable)
+            fields["password"] = JsonPrimitive(f.node.password)
+            JsonObject(fields)
+        }
+        return ToolOutcome(
+            ResultStatus.DONE,
+            JsonObject(mapOf("package" to JsonPrimitive(fg), "nodes" to JsonArray(nodes), "truncated" to JsonPrimitive(truncated))),
+        )
+    }
+
+    private fun openApp(args: JsonObject): ToolOutcome {
+        val pkg = string(args, "package") ?: return bad("open_app needs package")
+        if (pkg == selfPackage || sensitive(pkg)) return ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_APP)
+        return if (launcher.launch(pkg)) done() else ToolOutcome.reason(ResultStatus.ERROR, "no app to open with that package")
+    }
+
+    private fun tap(args: JsonObject): ToolOutcome {
+        val id = int(args, "node_id")
+        if (id != null) {
+            val f = find(id) ?: return ToolOutcome.reason(ResultStatus.ERROR, NO_NODE)
+            return acted(port.tap(f.node.bounds.centerX, f.node.bounds.centerY))
+        }
+        return acted(port.tap(int(args, "x")!!, int(args, "y")!!)) // aimTap checked both
+    }
+
+    private fun scroll(args: JsonObject): ToolOutcome {
+        val direction = string(args, "direction")?.let { ScrollDirection.fromId(it) }
+            ?: return bad("scroll needs direction: up, down, left or right")
+        return acted(port.scroll(direction))
+    }
+
+    private fun typeText(args: JsonObject): ToolOutcome {
+        val f = find(int(args, "node_id")!!)!! // aimTypeText checked both
+        return acted(f.node.setText(string(args, "text")!!))
+    }
+
+    private fun aimTap(args: JsonObject): Aim {
+        val id = int(args, "node_id")
+        if (id != null) {
+            val f = find(id) ?: return Aim(null, ToolOutcome.reason(ResultStatus.ERROR, NO_NODE))
+            return Aim(describe(f), null)
+        }
+        val x = int(args, "x")
+        val y = int(args, "y")
+        if (x == null || y == null) return Aim(null, bad("tap needs node_id, or x and y"))
+        val under = collect(MAX_NODES).first.filter { it.node.bounds.contains(x, y) }.minByOrNull { it.node.bounds.area }
+        return Aim("($x, $y)" + (under?.let { " on ${describe(it)}" } ?: ""), null)
+    }
+
+    private fun aimTypeText(args: JsonObject): Aim {
+        val id = int(args, "node_id") ?: return Aim(null, bad("type_text needs node_id"))
+        if (string(args, "text") == null) return Aim(null, bad("type_text needs text"))
+        val f = find(id) ?: return Aim(null, ToolOutcome.reason(ResultStatus.ERROR, NO_NODE))
+        if (f.node.password) return Aim(null, ToolOutcome.reason(ResultStatus.BLOCKED, PASSWORD_FIELD))
+        if (!f.node.editable) return Aim(null, ToolOutcome.reason(ResultStatus.ERROR, NOT_EDITABLE))
+        return Aim(describe(f), null)
+    }
+
+    private fun describe(f: Found): String =
+        (if (f.node.password) "password field" else "\"${f.text.orEmpty()}\"") + " ${f.node.bounds}"
+
+    private fun find(id: Int): Found? = if (id !in 0 until MAX_NODES) null else collect(id + 1).first.getOrNull(id)
+
+    /** Up to [limit] listed nodes in pre-order, and whether more were left out. */
+    private fun collect(limit: Int): Pair<List<Found>, Boolean> {
+        val out = ArrayList<Found>()
+        val stack = ArrayDeque<ScreenNode>()
+        port.root()?.let { stack.addLast(it) }
+        while (stack.isNotEmpty()) {
+            val node = stack.removeLast()
+            node.children().asReversed().forEach { stack.addLast(it) }
+            if (!node.visible) continue
+            val text = if (node.password) null else (node.text()?.takeIf { it.isNotBlank() } ?: node.description()?.takeIf { it.isNotBlank() })
+            if (!node.password && !node.editable && text == null) continue
+            if (out.size == limit) return out to true
+            out += Found(out.size, node, text?.let { if (guardian.looksSecret(it)) HIDDEN else it })
+        }
+        return out to false
+    }
+
+    private fun acted(ok: Boolean) = if (ok) done() else ToolOutcome.reason(ResultStatus.ERROR, ACTION_FAILED)
+
+    private fun done() = ToolOutcome(ResultStatus.DONE, JsonObject(emptyMap()))
+
+    private fun bad(text: String) = ToolOutcome.reason(ResultStatus.ERROR, text)
+
+    private fun string(args: JsonObject, name: String): String? =
+        (args[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun int(args: JsonObject, name: String): Int? =
+        (args[name] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+
+    companion object {
+        const val READ_SCREEN = "read_screen"
+        const val OPEN_APP = "open_app"
+        const val TAP = "tap"
+        const val SCROLL = "scroll"
+        const val BACK = "back"
+        const val HOME = "home"
+        const val TYPE_TEXT = "type_text"
+        val TOOLS = setOf(READ_SCREEN, OPEN_APP, TAP, SCROLL, BACK, HOME, TYPE_TEXT)
+
+        const val MAX_NODES = 400
+        const val HIDDEN = "[hidden]"
+
+        const val ACCESSIBILITY_OFF = "accessibility is off"
+        const val FOREGROUND_UNKNOWN = "the app in front is unknown"
+        const val SENSITIVE_FOREGROUND = "a banking, wallet, password or authenticator app is in front"
+        const val OWN_SCREEN = "the Aevora Agent app is in front"
+        const val FOREGROUND_CHANGED = "the app in front changed"
+        const val SCREEN_CHANGED = "the target changed on the screen"
+        const val SENSITIVE_APP = "will not open a banking, wallet, password or authenticator app"
+        const val PASSWORD_FIELD = "will not type into a password field"
+        const val NOT_EDITABLE = "not an editable field"
+        const val NO_NODE = "no such node on the screen"
+        const val ACTION_FAILED = "the action did not go through"
+    }
+}

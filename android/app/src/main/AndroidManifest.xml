@@ -75,6 +75,20 @@
             </intent-filter>
         </service>
 
+        <!-- Screen tools (read_screen, open_app, tap, scroll, back, home, type_text). -->
+        <service
+            android:name=".service.AgentAccessibilityService"
+            android:exported="true"
+            android:label="Aevora Agent"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service" />
+        </service>
+
         <receiver
             android:name=".service.StopReceiver"
             android:exported="false" />

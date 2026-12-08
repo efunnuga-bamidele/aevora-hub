@@ -30,6 +30,7 @@ class ApprovalFlowTest {
     private val kv = MemoryKv()
     private val store = AgentStore(kv).apply {
         savePairing(HubPairing("wss://hub.example.ts.net", Signing.publicB64(hubKey), "dev-a1b2"))
+        picklistSeen = true
     }
     private val guardian = Guardian(Fixtures.taxonomy)
     private val clock = FakeClock()
@@ -44,7 +45,8 @@ class ApprovalFlowTest {
     private val audit = MemoryAudit()
     private val link = HubLink(
         store, deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, FakeStatus(), "0.1.0-test",
-        approvals, NotificationsTool(guardian, notes), audit, Backoff(random = Random(7)),
+        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, FakeScreen(on = false), FakeLauncher(), "org.aevora.agent"),
+        audit, Backoff(random = Random(7)),
     ).also { it.start() }
 
     private fun req(id: String = "req-00000001", lifetime: Long = 120, args: JsonObject = JsonObject(emptyMap())) =
