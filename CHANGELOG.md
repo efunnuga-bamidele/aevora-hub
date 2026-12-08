@@ -4,6 +4,9 @@ All notable changes are listed here. Versions follow SemVer once the first relea
 
 ## Unreleased
 
+- feat(android): Setup checklist screen (from the main screen; opens once after the first launch): green / amber / red rows with a reason and one fix button for the apps the setup needs (Termux, Termux:Boot, Termux:API, TailSocks `io.github.bropines.tailscaled`, Tailscale, ChatGPT; store pages only, no install permission), notification access, accessibility, screen lock, battery optimisation, banking picklist, pairing and the link; re-checked on resume and every 10 s.
+- feat(android): on the Hub host, the checklist reads `http://127.0.0.1:8712/health` and offers four tap-only Termux buttons (Install / update Hub, Start Hub, Stop Hub, Hub status) that send Termux's RUN_COMMAND with a fixed allow-list of commands; a source-scan test keeps the sender out of everything the Hub can reach.
+- feat(hub): `GET /health` on the admin port (version, uptime, off, devices online and paired; no names); `aevora-hub-boot.sh start|stop` for the runit service or the restart loop.
 - feat(hub): typed MCP device tools (`open_app(device, package)`, `tap(device, node_id|x,y)`, `put_file(device, path, base64, overwrite)` and the rest) with the exact arg names the Android handlers read, checked by a Kotlin-to-Python parity test; a waiting request is cancelled when the Hub is switched off.
 - feat(hub): a GitHub login outside `allowed_github_logins` is refused at the token step, not only on use; FastMCP's OAuth state lives encrypted in `<state_dir>/oauth/`; the audit log keeps its newest row id and hash in `<state_dir>/audit_head`, so a deleted last row is detected.
 - feat(hub): `aevora-hub export FILE` switches the Hub off ("moved") and writes a passphrase-encrypted bundle (scrypt, AES-256-GCM) of its state; `aevora-hub import FILE [--replace]` loads it with checked extraction, leaves the Hub off until `aevora-hub on`, and prints the Tailscale steps.

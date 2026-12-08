@@ -1,11 +1,8 @@
 package org.aevora.agent
 
 import android.Manifest
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -48,40 +45,31 @@ import org.aevora.agent.link.PairingInput
 import org.aevora.agent.service.AgentAccessibilityService
 import org.aevora.agent.service.AgentControl
 import org.aevora.agent.service.NotificationService
+import org.aevora.agent.ui.ChecklistScreen
 import org.aevora.agent.ui.PicklistScreen
+import org.aevora.agent.ui.SettingsLinks
 
 /**
- * Pairing, the on/off switch, notification and accessibility access, the Aevora Share folder, and the banking-apps
- * picklist (shown after pairing until the owner has been through it once, and from the button below).
+ * Pairing, the on/off switch, notification and accessibility access, the Aevora Share folder, the banking-apps
+ * picklist (shown after pairing until the owner has been through it once, and from the button below), and the
+ * setup checklist (shown once after the first launch, and from its button).
  */
 class MainActivity : ComponentActivity() {
     /** Bumped on every resume, so the screen re-reads settings the owner may have changed. */
     private var resumes by mutableIntStateOf(0)
 
+    /** True between onResume and onPause: the setup checklist re-checks only while it is in front. */
+    private var inFront by mutableStateOf(false)
+
     override fun onResume() {
         super.onResume()
         resumes++
+        inFront = true
     }
 
-    private fun openNotificationAccess() {
-        val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, NotificationService.component(this).flattenToString())
-        try {
-            startActivity(detail)
-        } catch (e: ActivityNotFoundException) {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
-    }
-
-    /** Straight to the agent's accessibility page where Android has one, else the accessibility list. */
-    private fun openAccessibility() {
-        val detail = Intent(ACCESSIBILITY_DETAILS)
-            .putExtra(Intent.EXTRA_COMPONENT_NAME, AgentAccessibilityService.component(this).flattenToString())
-        try {
-            startActivity(detail)
-        } catch (e: ActivityNotFoundException) {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
+    override fun onPause() {
+        inFront = false
+        super.onPause()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,6 +97,7 @@ class MainActivity : ComponentActivity() {
         var busy by remember { mutableStateOf(false) }
         var picklistSeen by remember { mutableStateOf(true) }
         var editPicklist by remember { mutableStateOf(false) }
+        var showChecklist by remember { mutableStateOf(false) }
         var notificationAccess by remember { mutableStateOf(true) }
         var accessibility by remember { mutableStateOf(true) }
         var shareLabel by remember { mutableStateOf<String?>(null) }
@@ -169,13 +158,16 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(resumes) { refresh() }
+        LaunchedEffect(Unit) {
+            if (!withContext(Dispatchers.IO) { app.store.checklistSeen }) showChecklist = true
+        }
 
         // Pair is enabled only for text that parses as a pairing code; checked off the main thread.
         val input by produceState(PairingInput(null, null), pasted) {
             value = withContext(Dispatchers.IO) { app.pairing.checkInput(pasted) }
         }
 
-        if (paired != null && (!picklistSeen || editPicklist)) {
+        if (editPicklist || (paired != null && !picklistSeen)) {
             PicklistScreen(app) {
                 editPicklist = false
                 scope.launch { refresh() }
@@ -183,9 +175,27 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        if (showChecklist) {
+            fun close() {
+                showChecklist = false
+                scope.launch {
+                    withContext(Dispatchers.IO) { app.store.checklistSeen = true }
+                    refresh()
+                }
+            }
+            ChecklistScreen(
+                app, resumes, inFront,
+                onPicklist = { editPicklist = true },
+                onMainScreen = { close() },
+                onClose = { close() },
+            )
+            return
+        }
+
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Aevora Agent", style = MaterialTheme.typography.headlineSmall)
             Text(keyLabel, style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { showChecklist = true }) { Text("Setup checklist") }
             val p = paired
             if (p == null) {
                 Text("Not paired. Scan the pairing QR on the Hub, or paste its pairing code.")
@@ -234,7 +244,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!notificationAccess) {
                     Text("Notification access is off, so the Hub cannot list your notifications.")
-                    Button(onClick = { openNotificationAccess() }) { Text("Turn on notification access") }
+                    Button(onClick = { SettingsLinks.notificationAccess(this@MainActivity) }) { Text("Turn on notification access") }
                     Text(
                         "If Android says the setting is restricted: App info > menu (three dots) > Allow restricted settings, then try again.",
                         style = MaterialTheme.typography.bodySmall,
@@ -242,7 +252,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!accessibility) {
                     Text("Accessibility is off, so the Hub cannot read the screen, open apps, tap or type.")
-                    Button(onClick = { openAccessibility() }) { Text("Turn on accessibility") }
+                    Button(onClick = { SettingsLinks.accessibility(this@MainActivity) }) { Text("Turn on accessibility") }
                     Text(
                         "If Android says the setting is restricted: App info > menu (three dots) > Allow restricted settings, then try again.",
                         style = MaterialTheme.typography.bodySmall,
@@ -260,10 +270,5 @@ class MainActivity : ComponentActivity() {
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
         }
-    }
-
-    private companion object {
-        /** Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS, by value; falls back where a device lacks it. */
-        const val ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
     }
 }
