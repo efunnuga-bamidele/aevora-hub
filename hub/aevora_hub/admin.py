@@ -46,7 +46,13 @@ def build_admin(hub, allowed_hosts):
                 f"<th>Battery</th><th>Preset</th></tr>{rows}</table>"
                 "<h2>Pair a device</h2><form method=post action=pair>"
                 "<input name=name value=phone pattern='[a-z][a-z0-9-]{0,31}' required> "
-                "<button>Show pairing code</button></form>")
+                "<button>Show pairing code</button></form>"
+                "<h2>Pair this device (the Hub host itself)</h2>"
+                "<p>For the Aevora Agent on the device running this Hub: it connects over "
+                "127.0.0.1, not the tailnet address.</p><form method=post action=pair>"
+                "<input type=hidden name=loopback value=1>"
+                "<input name=name value=tablet pattern='[a-z][a-z0-9-]{0,31}' required> "
+                "<button>Show pairing code for this device</button></form>")
         return HTMLResponse(PAGE.format(body=body))
 
     async def pair(request):
@@ -55,7 +61,9 @@ def build_admin(hub, allowed_hosts):
         if not NAME.match(name):
             return HTMLResponse(PAGE.format(body="<p>Use a short lower-case name, like "
                                                  "phone or tablet.</p>"), status_code=400)
-        payload = json.dumps(hub.link.new_pairing(name), separators=(",", ":"))
+        loopback = (form.get("loopback") or [""])[0] == "1"
+        payload = json.dumps(hub.link.new_pairing(name, loopback=loopback),
+                             separators=(",", ":"))
         body = (f"<p>Scan with the Aevora Agent on the <b>{html.escape(name)}</b> within "
                 f"10 minutes. The code works once.</p>{_qr_svg(payload)}"
                 f"<pre style='white-space:pre-wrap'>{html.escape(payload)}</pre>"

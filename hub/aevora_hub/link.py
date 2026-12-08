@@ -59,6 +59,7 @@ class Link:
         self.codes = {}    # pairing code -> (expires_at, name)
         self.links = {}    # name -> websocket
         self.pending = {}  # request id -> (name, websocket, Future)
+        self.on_handoff_reply = None  # (name, HandoffReply) -> None; set by the Hub
         self.server = None
 
     # --- server ------------------------------------------------------------------------------
@@ -77,11 +78,15 @@ class Link:
         return name in self.links
 
     # --- pairing -----------------------------------------------------------------------------
-    def new_pairing(self, name):
+    def new_pairing(self, name, loopback=False):
+        """A one-time pairing payload for `name`. loopback=True is for the Hub host's own Agent,
+        which cannot reach the tailnet device URL from the same host: it dials this socket on
+        127.0.0.1 directly (the Agent accepts plain ws:// to loopback only)."""
         code = secrets.token_urlsafe(12)
         expires = int(self.clock()) + PAIRING_SECONDS
         self.codes[code] = (expires, name)
-        payload = {"hub_url": self.device_url or f"ws://{LOOPBACK}:{self.port}",
+        local = f"ws://{LOOPBACK}:{self.port}"
+        payload = {"hub_url": local if loopback else (self.device_url or local),
                    "hub_pubkey": p.public_b64(self.key), "pairing_code": code,
                    "expires_at": expires}
         p.validate(payload, "PairingPayload")
@@ -147,6 +152,8 @@ class Link:
                     self._attach(name, ws)
                 elif kind == "action_result" and name is not None:
                     self._result(name, ws, msg)
+                elif kind == "handoff_reply" and name is not None and self.on_handoff_reply:
+                    self.on_handoff_reply(name, msg)
                 else:
                     return await self._refuse(ws, f"unexpected {kind}")
         except ConnectionClosed:

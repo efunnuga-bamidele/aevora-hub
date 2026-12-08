@@ -4,8 +4,8 @@ import pytest
 from fastmcp import Client
 
 from aevora_hub import state
-from aevora_hub.server import (DEVICE_TOOLS, KIND_NOTE, NOT_YET_ON_DEVICES, NOTE, OFF,
-                               TOOL_KINDS, build_server, device_tools)
+from aevora_hub.server import (DEVICE_TOOLS, HANDOFF_TOOLS, KIND_NOTE, NOT_YET_ON_DEVICES,
+                               NOTE, OFF, TOOL_KINDS, build_server, device_tools)
 from aevora_shared import guardian
 
 from conftest import make_hub, paired
@@ -13,13 +13,20 @@ from conftest import make_hub, paired
 EXPECTED = sorted(["list_devices", "get_audit", "device_status", "list_notifications", "open_app",
                    "read_screen", "tap", "scroll", "back", "home", "type_text", "list_files",
                    "get_file", "put_file", "delete_file", "screenshot", "list_windows",
-                   "focus_window", "click", "press_keys"])
+                   "focus_window", "click", "press_keys", "chatgpt_handoff", "chatgpt_reply",
+                   "chatgpt_fullcontrol_status", "chatgpt_fullcontrol_request",
+                   "chatgpt_fullcontrol_claim", "chatgpt_fullcontrol_record"])
 
 VALID = {"open_app": {"package": "com.example"}, "tap": {"node_id": 1},
          "scroll": {"direction": "down"}, "type_text": {"node_id": 1, "text": "hi"},
          "get_file": {"path": "a.txt"}, "delete_file": {"path": "a.txt"},
          "put_file": {"path": "a.txt", "base64": "aGk="}, "focus_window": {"id": "{w}"},
-         "click": {"x": 1, "y": 2}, "press_keys": {"keys": "ctrl+s"}}
+         "click": {"x": 1, "y": 2}, "press_keys": {"keys": "ctrl+s"},
+         "chatgpt_handoff": {"prompt": "hello"}, "chatgpt_reply": {"handoff_id": "abcdefgh"},
+         "chatgpt_fullcontrol_request": {"scope": "minutes:15"},
+         "chatgpt_fullcontrol_record": {"slot": "abcdefgh", "fallback_reason": "other"}}
+NO_DEVICE_ARG = {"list_devices", "get_audit", "chatgpt_reply", "chatgpt_fullcontrol_status",
+                 "chatgpt_fullcontrol_record"}
 
 
 def _text(result):
@@ -44,9 +51,9 @@ async def test_tools_listed(mcp):
 
 
 def test_device_tools_follow_taxonomy():
-    assert set(DEVICE_TOOLS) == set(guardian.TOOLS) - NOT_YET_ON_DEVICES
+    assert set(DEVICE_TOOLS) == set(guardian.TOOLS) - NOT_YET_ON_DEVICES - HANDOFF_TOOLS
     assert sorted(fn.__name__ for fn in device_tools(None)) == sorted(DEVICE_TOOLS)
-    assert set(TOOL_KINDS) == set(DEVICE_TOOLS)
+    assert set(TOOL_KINDS) == set(DEVICE_TOOLS) | HANDOFF_TOOLS
 
 
 def test_docstrings_name_the_device_kinds_a_tool_is_limited_to():
@@ -172,8 +179,11 @@ async def test_kill_refuses_every_tool(tmp_path):
     try:
         async with Client(build_server(hub)) as client:
             for name in EXPECTED:
-                args = {} if name in ("list_devices", "get_audit") else {"device": "phone",
-                                                                         **VALID.get(name, {})}
+                if name == "chatgpt_fullcontrol_claim":
+                    continue  # answers use ask_me when off (test_handoff)
+                args = dict(VALID.get(name, {}))
+                if name not in NO_DEVICE_ARG:
+                    args["device"] = "phone"
                 result = await client.call_tool(name, args, raise_on_error=False)
                 assert result.is_error and _text(result) == OFF, name
         with pytest.raises(asyncio.TimeoutError):
