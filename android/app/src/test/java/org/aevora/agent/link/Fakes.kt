@@ -207,7 +207,7 @@ class FakeScreen(
     var onPause: () -> Unit = {}
     /** Runs inside [capture], i.e. while the screenshot is being taken. */
     var onCapture: () -> Unit = {}
-    var shot: Capture = Capture.Png(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()), 576, 1280)
+    var shot: Capture = Capture.Jpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()), 576, 1280)
     var captures = 0
 
     /** A system window (TYPE_SYSTEM) is the active one, e.g. the screen-capture consent. */

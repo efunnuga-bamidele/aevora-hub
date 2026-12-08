@@ -216,12 +216,13 @@ class ScreenTools(
         if (halted()) return ToolOutcome.stopped() // killed while it was taken: discard it
         return when (shot) {
             is Capture.Failed -> ToolOutcome.reason(ResultStatus.ERROR, shot.reason)
-            is Capture.Png -> ToolOutcome(
+            is Capture.Jpeg -> ToolOutcome(
                 ResultStatus.DONE,
                 JsonObject(
                     mapOf(
                         "package" to JsonPrimitive(fg), "width" to JsonPrimitive(shot.width), "height" to JsonPrimitive(shot.height),
-                        "png_base64" to JsonPrimitive(java.util.Base64.getEncoder().encodeToString(shot.bytes)),
+                        "format" to JsonPrimitive("jpeg"),
+                        "image_base64" to JsonPrimitive(java.util.Base64.getEncoder().encodeToString(shot.bytes)),
                     ),
                 ),
             )
@@ -367,7 +368,7 @@ class ScreenTools(
         const val SETTLE_MS = 3_000L
         const val SETTLE_POLL_MS = 100L
         /** A screenshot's long side, in px, at most. */
-        const val MAX_SIDE = 1280
+        const val MAX_SIDE = 1080
 
         /** [width] x [height] scaled down, keeping its shape, so the long side is at most [maxSide]. */
         fun scaledSize(width: Int, height: Int, maxSide: Int = MAX_SIDE): Pair<Int, Int> {

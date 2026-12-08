@@ -188,13 +188,13 @@ interface ScreenPort {
     fun scroll(direction: ScrollDirection): Boolean
     fun back(): Boolean
     fun home(): Boolean
-    /** A screenshot of the default display as PNG, scaled to at most [maxSide] px on its long side. */
+    /** A screenshot of the default display as JPEG, scaled to at most [maxSide] px on its long side. */
     fun capture(maxSide: Int): Capture
 }
 
 /** What [ScreenPort.capture] produced. */
 sealed interface Capture {
-    class Png(val bytes: ByteArray, val width: Int, val height: Int) : Capture
+    class Jpeg(val bytes: ByteArray, val width: Int, val height: Int) : Capture
     /** [reason] is the agent's own words, for the result. */
     class Failed(val reason: String) : Capture
 }
