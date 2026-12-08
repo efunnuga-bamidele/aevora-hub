@@ -101,10 +101,7 @@ git clone https://github.com/efunnuga-bamidele/aevora-hub.git ~/aevora-hub
 bash ~/aevora-hub/hub/termux/install-hub-termux.sh
 ```
 
-- **While the repository is private**, `git clone` asks for a user name and password. Type
-  your GitHub user name. For the password, paste a **fine-grained token** that can only read
-  this one repository (GitHub → Settings → Developer settings → Fine-grained tokens, Contents:
-  Read-only). Git does not save it. Once the repository is public, nothing is asked.
+- The repository is public, so `git clone` asks for nothing.
 - The first run compiles some parts with Rust, which takes **20 to 60 minutes**. Keep the
   screen on and the charger in. If it stops part-way, run the last line again; it picks up
   where it left off.
@@ -198,8 +195,7 @@ The admin page shows a one-time pairing code, valid for 10 minutes:
 
 **Phone or tablet:** On the admin page, type the name (`phone` or `tablet`) and press **Show
 pairing code**. In the Aevora Agent app on that device, scan the QR code. If the page shows
-only a line of text and no QR, copy that line and paste it into the Agent instead. (For the QR,
-you can add it once with `~/.local/share/aevora-hub-host/venv/bin/pip install qrcode`.) The
+only a line of text and no QR, copy that line and paste it into the Agent instead. The
 device needs the official Tailscale app connected, so it can reach `wss://aevora-hub.<tailnet>:8711`.
 
 **Laptop:** Follow [`laptop/README.md`](../laptop/README.md). On the admin page, choose the name

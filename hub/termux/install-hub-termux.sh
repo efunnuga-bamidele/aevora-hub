@@ -82,8 +82,6 @@ elif [ -e "$REPO" ]; then
     die "$REPO exists but is not a git checkout; move it away or set AEVORA_HUB_DIR"
 else
     say "Cloning $REPO_URL ($BRANCH) into $REPO"
-    echo "If GitHub asks for a password, the repository is still private: give your GitHub"
-    echo "user name and a read-only fine-grained token (see docs/SETUP-HUB.md). It is not stored."
     git clone --branch "$BRANCH" "$REPO_URL" "$REPO"
 fi
 [ -f "$REPO/pyproject.toml" ] && [ -f "$REPO/hub/config.example.toml" ] \
