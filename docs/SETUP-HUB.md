@@ -235,6 +235,35 @@ The admin page (`https://aevora-hub.<tailnet>:8712`, or `http://127.0.0.1:8712` 
 device) is read-only: it shows the paired devices, whether each is online, whether the Hub is
 switched off, and any Full control grant. It cannot pair or change anything.
 
+## Setup checklist (in the Aevora Agent)
+
+The Aevora Agent app has a **Setup checklist** (button on its main screen; it also opens by itself
+the first time). Each row has a light, a short reason and one button:
+
+- **green**: done; **amber**: optional, or worth a look; **red**: needs fixing.
+- App rows open the app's F-Droid or Play Store page. Android then asks you to tap **Install**; the
+  Agent never installs anything itself.
+- The rows for this app open the right Settings page (notification access, accessibility, screen
+  lock, battery optimisation) or the banking apps list.
+
+On the Hub device, turn on **This device hosts the Hub**. The checklist then reads the Hub's
+`http://127.0.0.1:8712/health` (uptime, version, how many devices are online) and shows four
+buttons: **Install / update Hub**, **Start Hub**, **Stop Hub** and **Hub status**. They run fixed
+scripts from `~/aevora-hub/hub/termux/` in Termux, and only when you tap them; the Hub and Claude
+cannot press them. To let them work, once:
+
+1. In Termux:
+
+   ```sh
+   mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings
+   ```
+
+2. In the checklist, tap **Allow** on the *Termux commands* row and accept **Run commands in Termux
+   environment**.
+
+The very first install still needs the `git clone` line from step 5, typed in Termux; the
+checklist shows it with a Copy button while the Hub is not answering.
+
 ## Moving the Hub
 
 The Hub is one folder of state, so it can move between the tablet, the phone and the laptop.

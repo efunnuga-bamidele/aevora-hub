@@ -78,6 +78,16 @@ class AgentStore(private val kv: KeyValueStore) {
         @Synchronized set(value) =
             kv.putLong(FULL_CONTROL_DAILY_LIMIT, value.coerceIn(FullControlCard.DAILY_LIMIT_MIN, FullControlCard.DAILY_LIMIT_MAX).toLong())
 
+    /** The owner says this device runs the Hub in Termux: the setup checklist shows the Hub rows. */
+    var hostsHub: Boolean
+        @Synchronized get() = kv.getBoolean(HOSTS_HUB) ?: false
+        @Synchronized set(value) = kv.putBoolean(HOSTS_HUB, value)
+
+    /** True once the setup checklist has been shown (it opens by itself once, after the first launch). */
+    var checklistSeen: Boolean
+        @Synchronized get() = kv.getBoolean(CHECKLIST_SEEN) ?: false
+        @Synchronized set(value) = kv.putBoolean(CHECKLIST_SEEN, value)
+
     /** When the link last started (Unix seconds): ActionRequests issued before it are refused. */
     var linkStartedAt: Long?
         @Synchronized get() = kv.getLong(LINK_STARTED_AT)
@@ -103,5 +113,7 @@ class AgentStore(private val kv: KeyValueStore) {
         const val PICKLIST_SEEN = "sensitive_app_picklist_seen"
         const val SHARE_TREE = "share_tree_uri"
         const val FULL_CONTROL_DAILY_LIMIT = "full_control_daily_limit"
+        const val HOSTS_HUB = "hosts_hub"
+        const val CHECKLIST_SEEN = "setup_checklist_seen"
     }
 }

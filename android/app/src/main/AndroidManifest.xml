@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- The approval card hides other apps' overlay windows while it is up (anti-tapjacking). -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- Setup checklist: its Hub buttons (and nothing else) send Termux's RUN_COMMAND with fixed commands.
+         A runtime permission Termux defines; the owner grants it on the device. No REQUEST_INSTALL_PACKAGES:
+         the checklist opens store pages, and Android asks the owner to tap Install. -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
 
     <!-- The banking-apps picklist lists launcher apps only; no QUERY_ALL_PACKAGES. -->
     <queries>
@@ -20,6 +24,12 @@
         </intent>
         <!-- Send to ChatGPT: is the ChatGPT app installed, and does it take shared text. -->
         <package android:name="com.openai.chatgpt" />
+        <!-- Setup checklist: are these apps installed; com.termux also receives the Hub commands. -->
+        <package android:name="com.termux" />
+        <package android:name="com.termux.boot" />
+        <package android:name="com.termux.api" />
+        <package android:name="io.github.bropines.tailscaled" />
+        <package android:name="com.tailscale.ipn" />
     </queries>
 
     <application

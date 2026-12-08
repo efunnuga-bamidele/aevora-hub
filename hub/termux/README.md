@@ -6,7 +6,7 @@ Runs the Hub on an Android tablet or phone. The step-by-step guide for setting u
 | File | What it does |
 |---|---|
 | `install-hub-termux.sh` | Installs or updates everything, then starts the Hub once the config is filled in. Safe to run again. |
-| `aevora-hub-boot.sh` | Starts the Hub: `boot` (what Termux:Boot runs), `start-loop`, `stop-loop`, `loop`. |
+| `aevora-hub-boot.sh` | Starts the Hub: `boot` (what Termux:Boot runs), `start` and `stop` (runit service if set up, else the restart loop; the Agent's Start Hub and Stop Hub buttons run these), `start-loop`, `stop-loop`, `loop`. |
 
 ## What the installer does
 
