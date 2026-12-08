@@ -41,6 +41,15 @@ PathArg = Annotated[str, Field(description="Path inside the Aevora Share folder,
 Result = dict[str, Any]
 
 
+def floor_args(tool, args):
+    """Args the Guardian's secret-text floor reads. put_file's base64 is file bytes, not text
+    (long base64 often looks like an IBAN), so it is skipped, matching HubLink.floorArgs on the
+    device. Its path is still checked."""
+    if tool == "put_file":
+        return {k: v for k, v in args.items() if k != "base64"}
+    return args
+
+
 class HubSwitchedOff(Exception):
     """The Hub was switched off (`aevora-hub off` or `export`) while a request was waiting."""
 
@@ -87,7 +96,7 @@ class Hub:
         preset = entry["preset"] or guardian.DEFAULT_PRESET
         log = dict(device=device, tool=tool, category=category, tier=guardian.tier(category),
                    preset=preset)
-        decision = guardian.decide(category, preset, args=args, tool=tool)
+        decision = guardian.decide(category, preset, args=floor_args(tool, args), tool=tool)
         if decision == guardian.BLOCK:
             self.audit.log("tool_call", decision=decision, status="blocked_by_hub", **log)
             raise ToolError(f"Blocked by the Hub's Guardian ({preset} preset on the {device}); "
