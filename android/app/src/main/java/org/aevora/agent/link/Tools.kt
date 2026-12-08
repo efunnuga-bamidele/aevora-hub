@@ -26,7 +26,11 @@ data class ToolOutcome(val status: ResultStatus, val body: JsonElement) {
  */
 class NotificationsTool(private val guardian: Guardian, private val source: NotificationSource) {
     fun run(): ToolOutcome {
-        if (!source.accessGranted()) return ToolOutcome.reason(ResultStatus.ERROR, ACCESS_OFF)
+        when (source.state()) {
+            NotificationAccess.OFF -> return ToolOutcome.reason(ResultStatus.ERROR, ACCESS_OFF)
+            NotificationAccess.NOT_STARTED -> return ToolOutcome.reason(ResultStatus.ERROR, READER_NOT_STARTED)
+            NotificationAccess.ON -> Unit
+        }
         val shown = source.active().filter { !guardian.isSensitiveApp(it.packageName, it.appLabel) }.map {
             val title = guardian.looksSecret(it.title)
             val text = guardian.looksSecret(it.text)
@@ -50,5 +54,6 @@ class NotificationsTool(private val guardian: Guardian, private val source: Noti
         const val TEXT_CHARS = 300
         const val HIDDEN = "[hidden]"
         const val ACCESS_OFF = "notification access is off"
+        const val READER_NOT_STARTED = "notification reader not started; open Aevora Agent and tap Restart reader"
     }
 }

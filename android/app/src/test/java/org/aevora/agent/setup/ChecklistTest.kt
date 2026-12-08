@@ -4,6 +4,7 @@ import java.io.File
 import org.aevora.agent.link.AgentStore
 import org.aevora.agent.link.LinkState
 import org.aevora.agent.link.MemoryKv
+import org.aevora.agent.link.NotificationAccess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,7 +15,7 @@ class ChecklistTest {
     private val allApps = SETUP_APPS.map { it.packageName }.toSet()
 
     private val good = SetupFacts(
-        hostsHub = true, installed = allApps, notificationAccess = true, accessibility = true, screenLockSecure = true,
+        hostsHub = true, installed = allApps, notificationAccess = NotificationAccess.ON, accessibility = true, screenLockSecure = true,
         batteryUnrestricted = true, picklistSeen = true, pairedAs = "tablet", link = LinkState.CONNECTED, agentOff = false,
         runCommandGranted = true, hub = HubHealth.Up("0.1.0", 7500, off = false, devicesOnline = 2, devicesTotal = 3),
     )
@@ -26,7 +27,7 @@ class ChecklistTest {
         val all = rows(good)
         all.values.forEach {
             assertEquals(it.id, Light.GREEN, it.light)
-            assertNull(it.id, it.fix)
+            if (it.id != "picklist") assertNull(it.id, it.fix) // Review stays available once reviewed
         }
         assertEquals("Up 2 h 5 min, version 0.1.0, 2 of 3 devices online", all.getValue("hub").reason)
         assertEquals("Paired as tablet", all.getValue("paired").reason)
@@ -64,7 +65,7 @@ class ChecklistTest {
     @Test
     fun thisAppRowsEachStateHasItsLightReasonAndFix() {
         val r = rows(
-            good.copy(notificationAccess = false, accessibility = false, screenLockSecure = false, batteryUnrestricted = false, picklistSeen = false),
+            good.copy(notificationAccess = NotificationAccess.OFF, accessibility = false, screenLockSecure = false, batteryUnrestricted = false, picklistSeen = false),
         )
         fun check(id: String, light: Light, reason: String, fix: Fix) {
             val row = r.getValue(id)

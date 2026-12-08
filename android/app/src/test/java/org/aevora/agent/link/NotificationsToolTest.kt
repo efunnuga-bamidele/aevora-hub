@@ -102,4 +102,16 @@ class NotificationsToolTest {
         assertEquals("notification access is off", outcome.body.jsonObject.str("reason"))
         assertEquals(0, source.reads)
     }
+
+    @Test
+    fun grantedButReaderNotStartedSaysSo() {
+        source.started = false
+        val outcome = tool.run()
+        assertEquals(ResultStatus.ERROR, outcome.status)
+        assertEquals(
+            "notification reader not started; open Aevora Agent and tap Restart reader",
+            outcome.body.jsonObject.str("reason"),
+        )
+        assertEquals(0, source.reads)
+    }
 }

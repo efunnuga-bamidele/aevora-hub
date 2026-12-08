@@ -8,21 +8,20 @@ import android.content.pm.PackageManager
 import android.os.PowerManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,7 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -82,11 +80,11 @@ private fun installed(context: Context, packageName: String): Boolean = try {
     false
 }
 
-/** Reads every fact the checklist shows; call off the main thread. */
-private fun gather(app: AgentApplication, hostsHub: Boolean): SetupFacts = SetupFacts(
+/** Reads every fact the checklist shows (also counted on the main screen's Setup card); call off the main thread. */
+internal fun gatherSetupFacts(app: AgentApplication, hostsHub: Boolean): SetupFacts = SetupFacts(
     hostsHub = hostsHub,
     installed = SETUP_APPS.map { it.packageName }.filter { installed(app, it) }.toSet(),
-    notificationAccess = NotificationService.accessGranted(app),
+    notificationAccess = NotificationService.state(app),
     accessibility = AgentAccessibilityService.turnedOn(app),
     screenLockSecure = app.getSystemService(KeyguardManager::class.java).isDeviceSecure,
     batteryUnrestricted = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName),
@@ -98,10 +96,10 @@ private fun gather(app: AgentApplication, hostsHub: Boolean): SetupFacts = Setup
     hub = if (hostsHub) fetchHealth() else null,
 )
 
-private fun Light.color(): Color = when (this) {
-    Light.GREEN -> Color(0xFF2E7D32)
-    Light.AMBER -> Color(0xFFF9A825)
-    Light.RED -> Color(0xFFC62828)
+private fun Light.tone(): StatusTone = when (this) {
+    Light.GREEN -> StatusTone.OK
+    Light.AMBER -> StatusTone.WARN
+    Light.RED -> StatusTone.ERROR
 }
 
 private fun copy(context: Context, text: String) {
@@ -133,7 +131,7 @@ fun ChecklistScreen(
     LaunchedEffect(resumes, visible, hostsHub, recheck) {
         val host = hostsHub ?: return@LaunchedEffect
         while (visible) {
-            facts = withContext(Dispatchers.IO) { gather(app, host) }
+            facts = withContext(Dispatchers.IO) { gatherSetupFacts(app, host) }
             delay(RECHECK_MS)
         }
     }
@@ -152,6 +150,13 @@ fun ChecklistScreen(
         when (f) {
             is Fix.OpenStore -> if (!SettingsLinks.storePage(context, f.url)) message = "No app opens ${f.url}"
             Fix.NotificationAccess -> SettingsLinks.notificationAccess(context)
+            Fix.RestartReader -> {
+                NotificationService.restart(context)
+                scope.launch {
+                    delay(1_500)
+                    recheck++
+                }
+            }
             Fix.Accessibility -> SettingsLinks.accessibility(context)
             Fix.ScreenLock -> SettingsLinks.screenLock(context)
             Fix.BatterySettings -> SettingsLinks.batteryOptimisation(context)
@@ -162,78 +167,100 @@ fun ChecklistScreen(
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    AevoraScreen(
+        title = "Setup checklist",
+        subtitle = "Aevora Agent",
+        bottomBar = {
+            message?.let { Text(it, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodyMedium) }
+            Button(onClick = onClose, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Close") }
+        },
     ) {
-        Text("Setup checklist", style = MaterialTheme.typography.headlineSmall)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Switch(checked = hostsHub == true, enabled = hostsHub != null, onCheckedChange = { on ->
-                hostsHub = on
-                facts = null
-                scope.launch { withContext(Dispatchers.IO) { app.store.hostsHub = on } }
-            })
-            Text("This device hosts the Hub")
+        InfoCard {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("This device hosts the Hub", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Switch(checked = hostsHub == true, enabled = hostsHub != null, onCheckedChange = { on ->
+                    hostsHub = on
+                    facts = null
+                    scope.launch { withContext(Dispatchers.IO) { app.store.hostsHub = on } }
+                })
+            }
         }
         val current = facts
         if (current == null) {
-            Text("Checking...")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text("Checking...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         } else {
             for (section in checklist(current)) {
-                Text(section.title, style = MaterialTheme.typography.titleMedium)
-                section.rows.forEach { RowView(it) { f -> fix(f) } }
+                SectionHeader(section.title)
+                InfoCard {
+                    section.rows.forEachIndexed { i, row ->
+                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        RowView(row) { f -> fix(f) }
+                    }
+                }
             }
             if (current.hostsHub) HubControls(current, { runHub(it) }) { copy(context, it) }
         }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
-        Button(onClick = onClose) { Text("Close") }
     }
 }
 
+/** One check: a coloured status icon, the title and reason, and a tonal button for its fix. */
 @Composable
 private fun RowView(row: CheckRow, onFix: (Fix) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(14.dp).background(row.light.color(), CircleShape))
-        Column(Modifier.weight(1f)) {
-            Text("${row.title}: ${row.light.word}")
-            Text(row.reason, style = MaterialTheme.typography.bodySmall)
+        StatusIcon(row.light.tone(), row.light.word)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(row.title, style = MaterialTheme.typography.titleSmall)
+            Text(row.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val fix = row.fix
         val label = row.fixLabel
-        if (fix != null && label != null) OutlinedButton(onClick = { onFix(fix) }) { Text(label) }
+        if (fix != null && label != null) FilledTonalButton(onClick = { onFix(fix) }) { Text(label) }
     }
 }
 
 @Composable
 private fun CommandLine(text: String, onCopy: (String) -> Unit) {
-    Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(onClick = { onCopy(text) }) { Text("Copy") }
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+        Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+    }
+    FilledTonalButton(onClick = { onCopy(text) }) { Text("Copy") }
 }
 
 /** The Termux buttons, the one-time steps that let them work, and the first-install command. */
 @Composable
 private fun HubControls(facts: SetupFacts, onRun: (HubAction) -> Unit, onCopy: (String) -> Unit) {
     val termux = "com.termux" in facts.installed
+    SectionHeader("Hub on this device")
     if (termux && !facts.runCommandGranted) {
-        Text("Let this app run the Hub's scripts in Termux (once):", style = MaterialTheme.typography.titleSmall)
-        Text("1. In Termux, run this line:")
-        CommandLine(TermuxCommands.ALLOW_EXTERNAL_APPS, onCopy)
-        Text("2. Tap Allow on the Termux commands row above and accept \"Run commands in Termux environment\".")
-    }
-    Text("Hub commands (run in Termux, only when you tap them)", style = MaterialTheme.typography.titleSmall)
-    val enabled = termux && facts.runCommandGranted
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        for (action in HubAction.entries) {
-            OutlinedButton(enabled = enabled, onClick = { onRun(action) }) { Text(action.label) }
+        InfoCard {
+            Text("Let this app run the Hub's scripts in Termux (once):", style = MaterialTheme.typography.titleSmall)
+            Text("1. In Termux, run this line:")
+            CommandLine(TermuxCommands.ALLOW_EXTERNAL_APPS, onCopy)
+            Text("2. Tap Allow on the Termux commands row above and accept \"Run commands in Termux environment\".")
         }
     }
-    Text(
-        "Install / update and Hub status open a Termux window. If a button seems to do nothing, check step 1 above " +
-            "(allow-external-apps=true).",
-        style = MaterialTheme.typography.bodySmall,
-    )
+    InfoCard {
+        Text("Hub commands (run in Termux, only when you tap them)", style = MaterialTheme.typography.titleSmall)
+        val enabled = termux && facts.runCommandGranted
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            for (action in HubAction.entries) {
+                OutlinedButton(enabled = enabled, onClick = { onRun(action) }, modifier = Modifier.fillMaxWidth()) { Text(action.label) }
+            }
+        }
+        Text(
+            "Install / update and Hub status open a Termux window. If a button seems to do nothing, check step 1 above " +
+                "(allow-external-apps=true).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     if (facts.hub is HubHealth.Down) {
-        Text("First install only: if ~/aevora-hub is missing, run this in Termux before Install / update Hub:")
-        CommandLine(TermuxCommands.CLONE, onCopy)
+        InfoCard {
+            Text("First install only: if ~/aevora-hub is missing, run this in Termux before Install / update Hub:")
+            CommandLine(TermuxCommands.CLONE, onCopy)
+        }
     }
 }

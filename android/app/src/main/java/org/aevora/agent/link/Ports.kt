@@ -83,10 +83,13 @@ data class DeviceNotification(
     val key: String,
 )
 
+/** [NOT_STARTED]: access is granted but the listener service is unbound (seen on HyperOS). */
+enum class NotificationAccess { OFF, NOT_STARTED, ON }
+
 /** The device's active notifications (a NotificationListenerService on the device). */
 interface NotificationSource {
-    /** False until the owner turns on notification access for the agent. */
-    fun accessGranted(): Boolean
+    /** Whether the owner turned on notification access, and whether the reader service is bound. */
+    fun state(): NotificationAccess
     fun active(): List<DeviceNotification>
 }
 
@@ -126,11 +129,31 @@ interface ScreenNode {
     fun setText(text: String): Boolean
 }
 
-/** The app in front, as the accessibility service tracks it. */
-fun interface ForegroundTracker {
-    /** Package name of the app in front, or "" when unknown. */
-    fun foreground(): String
+/** A window's kind, from AccessibilityWindowInfo's type. */
+enum class WindowKind(val label: String) {
+    APPLICATION("app window"),
+    SYSTEM("system window"),
+    INPUT_METHOD("keyboard window"),
+    /** Drawn by an accessibility service (another one's lock screen, a screen reader's highlight). */
+    ACCESSIBILITY_OVERLAY("accessibility overlay"),
+    OTHER("other window"),
 }
+
+/**
+ * One window of the accessibility window list, top first. [pkg] is its root node's package and
+ * [cls] the class the window's last state change named (an activity or dialog), both "" when
+ * unknown; the port reads [pkg] for the active, focused and app windows, [cls] for the active and
+ * focused ones only. [bounds] is where it is on the screen, null when unknown.
+ */
+data class ScreenWindow(
+    val id: Int,
+    val kind: WindowKind,
+    val active: Boolean,
+    val focused: Boolean,
+    val pkg: String = "",
+    val cls: String = "",
+    val bounds: Bounds? = null,
+)
 
 enum class ScrollDirection(val id: String) {
     UP("up"), DOWN("down"), LEFT("left"), RIGHT("right");
@@ -141,9 +164,14 @@ enum class ScrollDirection(val id: String) {
 }
 
 /** The agent's accessibility service, as the screen tools use it. */
-interface ScreenPort : ForegroundTracker {
+interface ScreenPort {
     /** True while the agent's accessibility service is on and connected. */
     fun enabled(): Boolean
+    /**
+     * The windows on screen now (getWindows, with flagRetrieveInteractiveWindows), or null when
+     * they cannot be read. The app in front is picked from this list alone ([Front.of]).
+     */
+    fun windows(): List<ScreenWindow>?
     /**
      * Waits a short, bounded time for the agent's own approval card to leave the screen, so an
      * approved action reads or lands on the app underneath, not on the card.
@@ -155,7 +183,7 @@ interface ScreenPort : ForegroundTracker {
      * well when the windows cannot be read, so acting fails safe.
      */
     fun systemWindowActive(): Boolean
-    /** The active window's tree, or null. */
+    /** The tree of the window [Front.of] picks from [windows], or null. */
     fun root(): ScreenNode?
     fun tap(x: Int, y: Int): Boolean
     fun scroll(direction: ScrollDirection): Boolean

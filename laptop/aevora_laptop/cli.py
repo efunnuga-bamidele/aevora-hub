@@ -1,6 +1,6 @@
 """aevora-laptop: link this Aevora laptop to Aevora Hub.
 
-  aevora-laptop pair     paste the pairing payload from the Hub admin page (one line of JSON)
+  aevora-laptop pair     paste the one-line pairing payload from the Hub host (aevora-hub pair laptop --kind laptop)
   aevora-laptop run      stay linked to the Hub (the systemd user service runs this)
   aevora-laptop off      kill switch: drop the link and stay unlinked, across restarts
   aevora-laptop on       allow the link again
@@ -36,7 +36,7 @@ def main(argv=None):
         return 0
     if command == "pair":
         if sys.stdin.isatty():
-            print("Paste the pairing payload from the Hub admin page, then press Enter:")
+            print("On the Hub host (Termux on the tablet), run: aevora-hub pair laptop --kind laptop\nthen paste the one-line pairing payload it prints, and press Enter:")
         try:
             device_id = asyncio.run(pair(paths, config, sys.stdin.readline()))
         except (PairingError, OSError) as exc:

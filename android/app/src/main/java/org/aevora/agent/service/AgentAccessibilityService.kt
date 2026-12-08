@@ -22,18 +22,24 @@ import java.util.concurrent.TimeUnit
 import org.aevora.agent.link.AppLauncher
 import org.aevora.agent.link.Bounds
 import org.aevora.agent.link.Capture
+import org.aevora.agent.link.Front
 import org.aevora.agent.link.ScreenNode
 import org.aevora.agent.link.ScreenPort
 import org.aevora.agent.link.ScreenTools
+import org.aevora.agent.link.ScreenWindow
 import org.aevora.agent.link.ScrollDirection
+import org.aevora.agent.link.WindowKind
 
 /**
- * The accessibility service behind the screen tools. It tracks the app in front from window
- * changes and only reads or acts when a tool runs; it keeps nothing.
+ * The accessibility service behind the screen tools. The app in front is read from the window list
+ * when a tool runs ([Front]); window changes only name the windows' classes for refusals. It reads
+ * or acts only when a tool runs and keeps nothing else.
  */
 class AgentAccessibilityService : AccessibilityService() {
-    @Volatile
-    private var tracked: String = ""
+    /** The class each window's last state change named, by window id; read only for windows listed now. */
+    private val classes = object : LinkedHashMap<Int, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>?) = size > MAX_CLASSES
+    }
 
     override fun onServiceConnected() {
         connected = this
@@ -41,7 +47,8 @@ class AgentAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            event.packageName?.toString()?.let { tracked = it }
+            val cls = event.className?.toString() ?: return
+            synchronized(classes) { classes[event.windowId] = cls }
         }
     }
 
@@ -57,8 +64,47 @@ class AgentAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    /** The active window's package, falling back to the last window change seen. */
-    internal fun foreground(): String = rootInActiveWindow?.packageName?.toString() ?: tracked
+    /** The window list for [Front.of], or null when it cannot be read. */
+    internal fun windowList(): List<ScreenWindow>? = readWindows()?.let(::views)
+
+    /** The root of the window [Front.of] picks, or null. */
+    internal fun frontRoot(): AccessibilityNodeInfo? {
+        val all = readWindows() ?: return null
+        val id = Front.of(views(all)).windowId ?: return null
+        return all.firstOrNull { it.id == id }?.root
+    }
+
+    private fun readWindows(): List<AccessibilityWindowInfo>? = try {
+        windows
+    } catch (e: RuntimeException) {
+        null
+    }
+
+    /**
+     * The package is read for the active, focused and app windows (a root read is a call to the app;
+     * an app window beside the app in front may be the agent's own card), the class for the active
+     * and focused ones only.
+     */
+    private fun views(all: List<AccessibilityWindowInfo>): List<ScreenWindow> {
+        val known = synchronized(classes) { HashMap(classes) }
+        return all.map { w ->
+            val read = w.isActive || w.isFocused
+            ScreenWindow(
+                w.id, kind(w.type), w.isActive, w.isFocused,
+                pkg = if (read || w.type == AccessibilityWindowInfo.TYPE_APPLICATION) w.root?.packageName?.toString().orEmpty() else "",
+                cls = if (read) known[w.id].orEmpty() else "",
+                bounds = Rect().also { w.getBoundsInScreen(it) }.let { Bounds(it.left, it.top, it.right, it.bottom) },
+            )
+        }
+    }
+
+    private fun kind(type: Int): WindowKind = when (type) {
+        AccessibilityWindowInfo.TYPE_APPLICATION -> WindowKind.APPLICATION
+        AccessibilityWindowInfo.TYPE_SYSTEM -> WindowKind.SYSTEM
+        AccessibilityWindowInfo.TYPE_INPUT_METHOD -> WindowKind.INPUT_METHOD
+        AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> WindowKind.ACCESSIBILITY_OVERLAY
+        else -> WindowKind.OTHER
+    }
 
     /**
      * True while the active or focused window, or the active window's tree, is a system window
@@ -143,6 +189,7 @@ class AgentAccessibilityService : AccessibilityService() {
     companion object {
         private const val GESTURE_WAIT_MS = 3_000L
         private const val SCREENSHOT_WAIT_MS = 5_000L
+        private const val MAX_CLASSES = 32
 
         @Volatile
         var connected: AgentAccessibilityService? = null
@@ -182,15 +229,15 @@ class AndroidScreenPort(private val context: Context) : ScreenPort {
     private val service get() = AgentAccessibilityService.connected
 
     override fun enabled() = service != null
-    override fun foreground() = service?.foreground().orEmpty()
+    override fun windows() = service?.windowList()
     override fun systemWindowActive() = service?.systemWindowActive() ?: true
 
     override fun settle() {
         val until = System.currentTimeMillis() + SETTLE_MS
-        while (foreground() == context.packageName && System.currentTimeMillis() < until) Thread.sleep(100)
+        while (windows().orEmpty().any { it.pkg == context.packageName } && System.currentTimeMillis() < until) Thread.sleep(100)
     }
 
-    override fun root(): ScreenNode? = service?.rootInActiveWindow?.let(::AndroidScreenNode)
+    override fun root(): ScreenNode? = service?.frontRoot()?.let(::AndroidScreenNode)
 
     override fun tap(x: Int, y: Int): Boolean =
         service?.gesture(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, TAP_MS) ?: false

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.service.notification.NotificationListenerService
 import org.aevora.agent.link.DeviceNotification
+import org.aevora.agent.link.NotificationAccess
 import org.aevora.agent.link.NotificationSource
 
 /**
@@ -36,17 +37,26 @@ class NotificationService : NotificationListenerService() {
 
         fun accessGranted(context: Context): Boolean =
             context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(component(context))
+
+        /** Off, granted but unbound, or on; does not ask Android to rebind. */
+        fun state(context: Context): NotificationAccess = when {
+            !accessGranted(context) -> NotificationAccess.OFF
+            connected == null -> NotificationAccess.NOT_STARTED
+            else -> NotificationAccess.ON
+        }
+
+        fun restart(context: Context) = NotificationListenerService.requestRebind(component(context))
     }
 }
 
 class AndroidNotificationSource(private val context: Context) : NotificationSource {
-    override fun accessGranted(): Boolean {
-        if (!NotificationService.accessGranted(context)) return false
+    override fun state(): NotificationAccess {
+        if (!NotificationService.accessGranted(context)) return NotificationAccess.OFF
         if (NotificationService.connected == null) {
             NotificationListenerService.requestRebind(NotificationService.component(context))
-            return false
+            return NotificationAccess.NOT_STARTED
         }
-        return true
+        return NotificationAccess.ON
     }
 
     override fun active(): List<DeviceNotification> {

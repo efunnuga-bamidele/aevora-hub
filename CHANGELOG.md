@@ -4,6 +4,18 @@ All notable changes are listed here. Versions follow SemVer once the first relea
 
 ## Unreleased
 
+## 0.1.3
+
+- fix(android): the app in front is read from the accessibility window list (focused window first, then active; accessibility overlays ignored; no stale fallback). Unreadable windows mean "unknown" and the agent refuses, including for files, notifications and the ChatGPT hand-off.
+- fix(android): a banking, wallet, password or authenticator app that is active beside the focused window still blocks every tool, and is never named in a refusal ("a protected app").
+- fix(android): refusals about the app in front say what the device saw (package and window class names only).
+- fix(android): the approval card closes and leaves its task however it ends (approved, denied, expired, cancelled, kill switch); taps and swipes never land on an agent window.
+- fix(android): notification access shows "On, but not started" with a Restart reader button; the tool says "notification reader not started" in that case. The banking list keeps a Review button on the checklist.
+- fix(laptop): pairing points at `aevora-hub pair laptop --kind laptop` on the Hub host, not the old admin page.
+- feat(android): new app theme (brand purple, light and dark), status cards on the main screen, grouped setup checklist, and a restyled approval card (risk badge, arming bar, pinned Deny / Approve). Approval safety behaviour unchanged.
+
+### Earlier unreleased items
+
 - feat(android): Setup checklist screen (from the main screen; opens once after the first launch): green / amber / red rows with a reason and one fix button for the apps the setup needs (Termux, Termux:Boot, Termux:API, TailSocks `io.github.bropines.tailscaled`, Tailscale, ChatGPT; store pages only, no install permission), notification access, accessibility, screen lock, battery optimisation, banking picklist, pairing and the link; re-checked on resume and every 10 s.
 - feat(android): on the Hub host, the checklist reads `http://127.0.0.1:8712/health` and offers four tap-only Termux buttons (Install / update Hub, Start Hub, Stop Hub, Hub status) that send Termux's RUN_COMMAND with a fixed allow-list of commands; a source-scan test keeps the sender out of everything the Hub can reach.
 - feat(hub): `GET /health` on the admin port (version, uptime, off, devices online and paired; no names); `aevora-hub-boot.sh start|stop` for the runit service or the restart loop.

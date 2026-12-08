@@ -59,7 +59,7 @@ systemctl --user daemon-reload
 # 4. Pairing, then the service. It is enabled only once the laptop is paired.
 if ! "$VENV/bin/aevora-laptop" status | grep -q '^paired=yes'; then
     if [ -t 0 ]; then
-        echo "Open the Hub admin page, choose the name 'laptop', and show the pairing code."
+        echo "On the Hub host (Termux on the tablet), run: aevora-hub pair laptop --kind laptop — then paste the one-line pairing payload it prints."
         "$VENV/bin/aevora-laptop" pair
     else
         echo "Installed, not paired yet. Run 'aevora-laptop pair', then run this script again."

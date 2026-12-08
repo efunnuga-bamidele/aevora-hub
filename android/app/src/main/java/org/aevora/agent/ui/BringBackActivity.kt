@@ -5,12 +5,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -26,6 +23,7 @@ import org.aevora.agent.AgentApplication
 import org.aevora.agent.link.BringBackView
 import org.aevora.agent.link.ChatGptHandoff
 import org.aevora.agent.link.ChatGptHandoff.SendOutcome
+import org.aevora.agent.ui.theme.AevoraTheme
 
 /**
  * Bring back, opened from the hand-off notification. Android lets only the app in front read the
@@ -50,7 +48,7 @@ class BringBackActivity : ComponentActivity() {
             app.linkSlot?.current()?.sendHandoffReply(handoffId, text) ?: false
         }
         waiting = app.handoff.isWaiting(id)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
+        setContent { AevoraTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -89,12 +87,22 @@ class BringBackActivity : ComponentActivity() {
 
     @androidx.compose.runtime.Composable
     private fun Screen() {
-        Column(
-            Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        val shown = view
+        AevoraScreen(
+            title = "Bring ChatGPT's reply back",
+            subtitle = "Aevora Agent",
+            bottomBar = {
+                message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { cancel() }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Cancel") }
+                    Button(
+                        onClick = { send() },
+                        enabled = waiting && shown != null && !busy,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text("Send to Claude") }
+                }
+            },
         ) {
-            Text("Bring ChatGPT's reply back", style = MaterialTheme.typography.headlineSmall)
-            val shown = view
             when {
                 !waiting -> Text("This hand-off is no longer waiting.", style = MaterialTheme.typography.bodyLarge)
                 !read -> Text("Reading the clipboard…", style = MaterialTheme.typography.bodyLarge)
@@ -103,23 +111,25 @@ class BringBackActivity : ComponentActivity() {
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 else -> {
-                    Text("This is on your clipboard. Send it to Claude?", style = MaterialTheme.typography.bodyLarge)
-                    Text(shown.preview.joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+                    Text("This is on your clipboard. Send it to Claude?", style = MaterialTheme.typography.titleMedium)
+                    InfoCard(container = MaterialTheme.colorScheme.surfaceVariant) {
+                        Text(shown.preview.joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+                    }
                     val more = if (shown.moreLines > 0) "${shown.moreLines} more lines, " else ""
-                    Text("$more${shown.chars} characters in all.", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "$more${shown.chars} characters in all.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     if (shown.cut) {
                         Text(
                             "Longer than ${ChatGptHandoff.MAX_REPLY_CHARS} characters: only the first part is sent, with a note.",
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { send() }, enabled = waiting && shown != null && !busy) { Text("Send to Claude") }
-                OutlinedButton(onClick = { cancel() }) { Text("Cancel") }
-            }
-            message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }
 

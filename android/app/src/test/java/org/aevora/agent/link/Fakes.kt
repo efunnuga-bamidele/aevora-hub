@@ -139,12 +139,17 @@ class FakeLock(var unlocked: Boolean = true, var secure: Boolean = true) : Devic
 
 class FakeNotifications(
     var granted: Boolean = true,
+    var started: Boolean = true,
     val items: MutableList<DeviceNotification> = mutableListOf(),
 ) : NotificationSource {
     /** Counts executions of list_notifications. */
     var reads = 0
 
-    override fun accessGranted() = granted
+    override fun state() = when {
+        !granted -> NotificationAccess.OFF
+        !started -> NotificationAccess.NOT_STARTED
+        else -> NotificationAccess.ON
+    }
     override fun active(): List<DeviceNotification> {
         reads++
         return items.toList()
@@ -206,8 +211,14 @@ class FakeScreen(
     /** A system window (TYPE_SYSTEM) is the active one, e.g. the screen-capture consent. */
     var systemWindow = false
 
+    /** The window list as the device reports it; null: one focused, active app window of [front]. */
+    var windowList: List<ScreenWindow>? = null
+    /** The window list cannot be read. */
+    var unreadable = false
+
     override fun enabled() = on
-    override fun foreground() = front
+    override fun windows(): List<ScreenWindow>? =
+        if (unreadable) null else windowList ?: listOf(ScreenWindow(1, WindowKind.APPLICATION, active = true, focused = true, pkg = front))
     override fun systemWindowActive() = systemWindow
     override fun settle() {
         settles++

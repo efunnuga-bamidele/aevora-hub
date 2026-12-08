@@ -86,7 +86,7 @@ class ScreenshotTest {
         val rs = results()
         assertEquals(4, rs.size)
         rs.forEach { assertEquals(ResultStatus.BLOCKED, it.status) }
-        assertEquals(ScreenTools.OWN_SCREEN, rs[1].reason())
+        assertEquals(ScreenTools.seen(ScreenTools.OWN_SCREEN, "org.aevora.agent"), rs[1].reason())
         assertNull(approvals.current())
         assertEquals(0, screen.captures)
     }
@@ -123,13 +123,13 @@ class ScreenshotTest {
         screen.front = "com.android.systemui"
         send()
         assertNull(approvals.current())
-        assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, results().single().reason())
+        assertEquals(ScreenTools.seen(ScreenTools.OFF_LIMITS_SYSTEM_UI, "com.android.systemui"), results().single().reason())
 
         screen.front = "org.example.chat"
         val id = send()
         screen.onSettle = { screen.front = "com.android.systemui" } // the shade was pulled down as the card closed
         assertTrue(approvals.approve(id))
-        assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, results().last().reason())
+        assertEquals(ScreenTools.seen(ScreenTools.OFF_LIMITS_SYSTEM_UI, "com.android.systemui"), results().last().reason())
         assertEquals(0, screen.captures)
     }
 
