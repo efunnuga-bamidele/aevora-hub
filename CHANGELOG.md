@@ -4,6 +4,9 @@ All notable changes are listed here. Versions follow SemVer once the first relea
 
 ## Unreleased
 
+- feat(hub): typed MCP device tools (`open_app(device, package)`, `tap(device, node_id|x,y)`, `put_file(device, path, base64, overwrite)` and the rest) with the exact arg names the Android handlers read, checked by a Kotlin-to-Python parity test; a waiting request is cancelled when the Hub is switched off.
+- feat(hub): a GitHub login outside `allowed_github_logins` is refused at the token step, not only on use; FastMCP's OAuth state lives encrypted in `<state_dir>/oauth/`; the audit log keeps its newest row id and hash in `<state_dir>/audit_head`, so a deleted last row is detected.
+- feat(hub): `aevora-hub export FILE` switches the Hub off ("moved") and writes a passphrase-encrypted bundle (scrypt, AES-256-GCM) of its state; `aevora-hub import FILE [--replace]` loads it with checked extraction, leaves the Hub off until `aevora-hub on`, and prints the Tailscale steps.
 - fix(android): acting tools refused on SystemUI, VPN, certificate, MIUI permission, Xiaomi Market and Settings-search screens, and while a system window is active; `screenshot` always asks; one-time codes caught across line breaks, title and text together, screen labels and their values, Portuguese and sign-in wording, spaced digits and codes in edit fields; kill returns at once; an obscured Approve says what is covering it.
 - fix(protocol): an ActionRequest may be issued up to 60 s ahead of the device clock (was 30 s), the same window as a Heartbeat.
 - feat(android): Aevora Share folder tools `list_files`, `get_file`, `put_file`, `delete_file` over a folder the owner picks with the Storage Access Framework (persisted grant, no broad storage permission); paths stay inside the folder (absolute, `..` and percent-encoded `..` refused); 5 MB limit, base64; `put_file` replaces a file only with `overwrite=true`, shown on the card; `delete_file` deletes files only and always asks.

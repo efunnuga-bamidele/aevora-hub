@@ -29,3 +29,33 @@ def test_deleted_middle_row_detected(tmp_path):
 
 def test_no_column_for_arguments_or_content():
     assert not {"args", "text", "result", "content"} & set(COLUMNS)
+
+
+def test_head_names_the_last_row(tmp_path):
+    audit = Audit(tmp_path)
+    audit.log("kill", status="off")
+    audit.log("kill", status="on")
+    row = audit.db.execute("SELECT id, hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
+    assert audit.read_head() == (row[0], row[1])
+    assert (tmp_path / "audit_head").stat().st_mode & 0o777 == 0o600
+
+
+def test_deleted_last_row_detected(tmp_path):
+    audit = Audit(tmp_path)
+    for i in range(3):
+        audit.log("tool_call", request_id=f"r{i}")
+    assert audit.verify_chain()
+    audit.db.execute("DELETE FROM audit WHERE id = 3")
+    audit.db.commit()
+    assert not audit.verify_chain()  # rows 1-2 still chain; only the head shows the loss
+
+
+def test_deleted_head_file_detected(tmp_path):
+    audit = Audit(tmp_path)
+    audit.log("tool_call", request_id="r0")
+    (tmp_path / "audit_head").unlink()
+    assert not audit.verify_chain()
+
+
+def test_empty_log_without_head_verifies(tmp_path):
+    assert Audit(tmp_path).verify_chain()

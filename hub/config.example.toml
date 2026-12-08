@@ -17,7 +17,8 @@ mcp_port = 8710
 device_port = 8711
 admin_port = 8712
 
-# Hub key, devices.json, audit.db, kill and revocation flags.
+# Everything the Hub keeps: key, devices.json, audit.db + audit_head, kill and revocation flags,
+# and oauth/ (sign-in state). `aevora-hub export` bundles this folder to move the Hub.
 state_dir = "~/.local/share/aevora-hub"
 
 # The GitHub login(s) allowed to use the connector. Anyone else is refused.

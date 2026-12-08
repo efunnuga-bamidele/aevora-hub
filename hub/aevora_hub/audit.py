@@ -1,5 +1,8 @@
 """Hub audit log: SQLite audit.db, one row per event, chained by hash so an edited row shows.
 
+After each append the newest row's id and hash go to <state_dir>/audit_head (atomic replace), so
+deleting the last row(s) shows too: the chain still links, but no longer ends at the head.
+
 Like ECHO's log it holds generic words only (tool, category, decision, status, a short reason),
 never tool arguments, message text, typed text or what a device returned.
 """
@@ -9,9 +12,12 @@ import sqlite3
 import time
 from pathlib import Path
 
+from .keys import write_private
+
 COLUMNS = ("ts", "event", "device", "request_id", "tool", "category", "tier", "preset",
            "decision", "status", "reason")
 GENESIS = "0" * 64
+HEAD_FILE = "audit_head"
 
 
 def _row_hash(prev_hash, values):
@@ -22,6 +28,7 @@ def _row_hash(prev_hash, values):
 class Audit:
     def __init__(self, state_dir, clock=time.time):
         self.path = Path(state_dir) / "audit.db"
+        self.head_path = Path(state_dir) / HEAD_FILE
         self.clock = clock
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.execute(
@@ -38,10 +45,14 @@ class Audit:
         with self.db:
             last = self.db.execute("SELECT hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
             prev = last[0] if last else GENESIS
-            self.db.execute(
+            digest = _row_hash(prev, values)
+            cur = self.db.execute(
                 f"INSERT INTO audit ({', '.join(COLUMNS)}, prev_hash, hash) "
                 f"VALUES ({', '.join('?' * (len(COLUMNS) + 2))})",
-                [*values, prev, _row_hash(prev, values)])
+                [*values, prev, digest])
+            # Written while this transaction holds the write lock, so a reader that takes the
+            # lock (export) sees the head and the rows agree.
+            write_private(self.head_path, f"{cur.lastrowid} {digest}\n")
 
     def recent(self, limit=50):
         rows = self.db.execute(
@@ -49,16 +60,25 @@ class Audit:
             (max(1, min(int(limit), 500)),)).fetchall()
         return [dict(zip(("id", *COLUMNS), row)) for row in rows]
 
+    def read_head(self):
+        """The (id, hash) last written to audit_head, or None if there is none."""
+        try:
+            row_id, digest = self.head_path.read_text(encoding="utf-8").split()
+            return int(row_id), digest
+        except (FileNotFoundError, ValueError):
+            return None
+
     def verify_chain(self):
-        """True if every row's hash matches its contents and the row before it."""
-        prev = GENESIS
+        """True if every row's hash matches its contents and the row before it, and the last
+        row is the one audit_head names (no head is fine only for an empty log)."""
+        prev, last = GENESIS, None
         for row in self.db.execute(
-                f"SELECT {', '.join(COLUMNS)}, prev_hash, hash FROM audit ORDER BY id"):
-            values, prev_hash, digest = list(row[:-2]), row[-2], row[-1]
+                f"SELECT id, {', '.join(COLUMNS)}, prev_hash, hash FROM audit ORDER BY id"):
+            values, prev_hash, digest = list(row[1:-2]), row[-2], row[-1]
             if prev_hash != prev or _row_hash(prev, values) != digest:
                 return False
-            prev = digest
-        return True
+            prev, last = digest, (row[0], digest)
+        return self.read_head() == last
 
     def close(self):
         self.db.close()
