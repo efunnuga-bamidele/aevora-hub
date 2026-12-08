@@ -40,4 +40,6 @@ class AndroidDeviceLock(private val context: Context) : DeviceLock {
         val km = context.getSystemService(KeyguardManager::class.java)
         return !km.isKeyguardLocked && !km.isDeviceLocked
     }
+
+    override fun secure(): Boolean = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
 }

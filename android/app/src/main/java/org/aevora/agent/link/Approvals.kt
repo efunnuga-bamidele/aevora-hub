@@ -12,7 +12,7 @@ import org.aevora.agent.guardian.Guardian
  * [MAX_QUEUED] more wait behind it and any further request is answered "busy". A card left
  * unanswered until its request expires (at most [MAX_WAIT_S]) is denied "no answer".
  *
- * Approve works only while [lock] says the device is unlocked. It mints a single-use grant bound
+ * Approve works only while [lock] says a screen lock is set and the device is unlocked. It mints a single-use grant bound
  * to the request id, tool and exact args, and the action runs only if that grant still matches at
  * execution time. [voidAll] (the kill switch, or the agent stopping) clears every card and grant.
  * While [halted] (the kill switch is on) no card is shown or approved and no granted action runs.
@@ -82,7 +82,7 @@ class Approvals(
         val grant: Grant
         synchronized(this) {
             pending = active?.takeIf { it.req.id == requestId } ?: return false
-            if (halted() || !lock.unlocked()) return false
+            if (halted() || !lock.secure() || !lock.unlocked()) return false
             val now = clock.now()
             if (now >= pending.card.deadline) return false // its timer answers "no answer"
             pending.timer?.cancel()
@@ -94,8 +94,12 @@ class Approvals(
         return true
     }
 
-    /** The owner denied the card on screen. Works whether or not the device is locked. */
-    fun deny(requestId: String): Boolean {
+    /**
+     * The owner denied the card on screen ([reason] [DENIED_ON_DEVICE]), or the card refused it
+     * because no screen lock is set ([NO_SCREEN_LOCK]). Works whether or not the device is locked.
+     */
+    fun deny(requestId: String, reason: String = DENIED_ON_DEVICE): Boolean {
+        require(reason == DENIED_ON_DEVICE || reason == NO_SCREEN_LOCK) { "unknown reason: $reason" }
         val pending: Pending
         synchronized(this) {
             pending = active?.takeIf { it.req.id == requestId } ?: return false
@@ -103,7 +107,7 @@ class Approvals(
             active = queue.removeFirstOrNull()
         }
         onChange()
-        pending.reply(ToolOutcome.reason(ResultStatus.DENIED, DENIED_ON_DEVICE))
+        pending.reply(ToolOutcome.reason(ResultStatus.DENIED, reason))
         return true
     }
 
@@ -152,6 +156,7 @@ class Approvals(
         const val NO_ANSWER = "no answer"
         const val BUSY = "busy"
         const val DENIED_ON_DEVICE = "denied on the device"
+        const val NO_SCREEN_LOCK = "no screen lock"
         const val STOPPED = "the agent stopped"
         const val GRANT_REFUSED = "the approval does not match this action"
     }

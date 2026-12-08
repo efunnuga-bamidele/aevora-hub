@@ -199,6 +199,20 @@ class ApprovalFlowTest {
     }
 
     @Test
+    fun withoutAScreenLockNothingIsApprovedAndTheCardAnswersNoScreenLock() {
+        lock.secure = false // unlocked is only a swipe
+        send(req())
+        assertFalse(approvals.approve("req-00000001"))
+        assertEquals(0, notes.reads)
+        assertTrue(approvals.deny("req-00000001", Approvals.NO_SCREEN_LOCK))
+        val r = results().single()
+        assertEquals(ResultStatus.DENIED, r.status)
+        assertEquals("no screen lock", r.reason())
+        assertEquals(0, notes.reads)
+        assertNull(approvals.current())
+    }
+
+    @Test
     fun queueOverflowIsBusy() {
         for (i in 1..7) send(req(id = "req-0000000$i"))
         val r = results().single()

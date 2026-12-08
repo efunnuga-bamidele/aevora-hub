@@ -117,8 +117,9 @@ class SoftGrantKey : org.aevora.agent.guardian.GrantKey {
         }
 }
 
-class FakeLock(var unlocked: Boolean = true) : DeviceLock {
+class FakeLock(var unlocked: Boolean = true, var secure: Boolean = true) : DeviceLock {
     override fun unlocked() = unlocked
+    override fun secure() = secure
 }
 
 class FakeNotifications(

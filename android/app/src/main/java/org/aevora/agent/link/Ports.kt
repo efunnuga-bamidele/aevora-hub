@@ -87,9 +87,13 @@ interface NotificationSource {
     fun active(): List<DeviceNotification>
 }
 
-/** True only while the device is unlocked: no keyguard showing and no credential needed. */
-fun interface DeviceLock {
+/** The device's screen lock, as approvals need it. */
+interface DeviceLock {
+    /** True only while the device is unlocked: no keyguard showing and no credential needed. */
     fun unlocked(): Boolean
+
+    /** True when a PIN, pattern, password or biometric lock is set; without one nothing is approved. */
+    fun secure(): Boolean
 }
 
 /** Edges of a node on screen, in screen pixels. */
