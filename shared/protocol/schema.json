@@ -125,6 +125,34 @@
         "hub_sig": { "$ref": "#/$defs/b64sig" }
       }
     },
+    "HandoffReply": {
+      "description": "Device to Hub, sent when the owner taps Bring reply back on a chatgpt_open card: the latest ChatGPT reply, read once. handoff_id is the one in that chatgpt_open request's args; device is this device's id. The Hub accepts one reply per handoff_id, refuses one whose issued_at is more than 60 s from its clock, and refuses secret-looking text. The Hub sends no answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handoff_id", "device", "text", "issued_at", "sig"],
+      "properties": {
+        "handoff_id": { "$ref": "#/$defs/messageId" },
+        "device": { "$ref": "#/$defs/deviceId" },
+        "text": { "type": "string", "maxLength": 100000 },
+        "issued_at": { "$ref": "#/$defs/unixSeconds" },
+        "sig": { "$ref": "#/$defs/b64sig" }
+      }
+    },
+    "FullControlGrant": {
+      "description": "Device to Hub, inside the ActionResult (result field, status done) answering a fullcontrol_grant ActionRequest, after the owner approved the card. Signed on its own by the device key so the Hub can re-check it on every use. request_id is that ActionRequest's id; scope is task:<id> or minutes:<15|60|120|240>; expires_at is at most 4 h after issued_at; daily_limit is the device's own setting (auto-sends per Europe/London day).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "device", "scope", "issued_at", "expires_at", "daily_limit", "sig"],
+      "properties": {
+        "request_id": { "$ref": "#/$defs/messageId" },
+        "device": { "$ref": "#/$defs/deviceId" },
+        "scope": { "type": "string", "pattern": "^(task:[A-Za-z0-9_-]{1,64}|minutes:(15|60|120|240))$" },
+        "issued_at": { "$ref": "#/$defs/unixSeconds" },
+        "expires_at": { "$ref": "#/$defs/unixSeconds" },
+        "daily_limit": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "sig": { "$ref": "#/$defs/b64sig" }
+      }
+    },
     "Error": {
       "description": "Either side; unsigned. The sender closes the connection after it.",
       "type": "object",
@@ -135,12 +163,12 @@
       }
     },
     "Envelope": {
-      "description": "Socket frame. type names the message in msg: pair_request PairRequest, pair_accept PairAccept, heartbeat Heartbeat, action_request ActionRequest, action_result ActionResult, error Error.",
+      "description": "Socket frame. type names the message in msg: pair_request PairRequest, pair_accept PairAccept, heartbeat Heartbeat, action_request ActionRequest, action_result ActionResult, handoff_reply HandoffReply, error Error.",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "msg"],
       "properties": {
-        "type": { "enum": ["pair_request", "pair_accept", "heartbeat", "action_request", "action_result", "error"] },
+        "type": { "enum": ["pair_request", "pair_accept", "heartbeat", "action_request", "action_result", "handoff_reply", "error"] },
         "msg": { "type": "object" }
       }
     }

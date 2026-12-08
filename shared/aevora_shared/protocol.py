@@ -24,6 +24,8 @@ SIG_FIELDS = {
     "Heartbeat": "sig",
     "PairRequest": "sig",
     "PairAccept": "hub_sig",
+    "HandoffReply": "sig",
+    "FullControlGrant": "sig",
 }
 # Envelope type -> message definition.
 ENVELOPE_TYPES = {
@@ -32,6 +34,7 @@ ENVELOPE_TYPES = {
     "heartbeat": "Heartbeat",
     "action_request": "ActionRequest",
     "action_result": "ActionResult",
+    "handoff_reply": "HandoffReply",
     "error": "Error",
 }
 MAX_LIFETIME = 120  # seconds an ActionRequest may live (issued_at to expires_at)
