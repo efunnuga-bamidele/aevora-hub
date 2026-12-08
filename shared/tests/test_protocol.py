@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -89,6 +90,60 @@ def test_signature_round_trip_and_tamper(kind):
     assert not p.verify(dict(signed, **{p.SIG_FIELDS[kind]: "A" * 86}), kind, p.public_b64(key))
     assert not p.verify({k: v for k, v in signed.items() if k != p.SIG_FIELDS[kind]}, kind,
                         p.public_b64(key))
+
+
+class _RecordingKey:
+    """Wraps a private key and records the length of every input it signs."""
+
+    def __init__(self, key):
+        self.key, self.inputs = key, []
+
+    def sign(self, data):
+        self.inputs.append(len(data))
+        return self.key.sign(data)
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLES))
+def test_v2_and_legacy_signatures_both_verify(kind):
+    key = p.generate_key()
+    public = p.public_b64(key)
+    v2 = p.sign(SAMPLES[kind], kind, key, v2=True)
+    legacy = p.sign(SAMPLES[kind], kind, key)
+    field = p.SIG_FIELDS[kind]
+    assert v2[field] != legacy[field]
+    p.validate(v2, kind)
+    assert p.verify(v2, kind, public) and p.verify(legacy, kind, public)
+    body = next(k for k in SAMPLES[kind] if k not in ("id", "status"))
+    for signed in (v2, legacy):  # a tampered body fails under either scheme
+        tampered = dict(signed, **{body: "tampered" if isinstance(signed[body], str) else 7})
+        assert not p.verify(tampered, kind, public)
+        assert not p.verify(signed, kind, p.public_b64(p.generate_key()))
+    # A v2 signature over a different body does not verify this one.
+    other = p.sign(dict(SAMPLES[kind], **{body: "other" if isinstance(SAMPLES[kind][body], str) else 8}),
+                   kind, key, v2=True)
+    assert not p.verify(dict(v2, **{field: other[field]}), kind, public)
+
+
+def test_v2_signs_46_bytes_whatever_the_body_size():
+    key = _RecordingKey(p.generate_key())
+    big = {"id": "req-big", "status": "done", "audit_ref": "a-1",
+           "result": {"png_base64": "QUJD" * (300 * 1024)}}  # 1.2 MB, over 1 MiB
+    assert len(p.canonical(big)) >= 1024 * 1024
+    signed = p.sign(big, "ActionResult", key, v2=True)
+    assert key.inputs == [len(p.SIG_V2_PREFIX) + 32] == [46]
+    assert p.verify(signed, "ActionResult", p.public_b64(key.key))
+    assert p.signed_bytes_v2(signed, "device_sig") == (
+        b"aevora-sig-v2\n" + hashlib.sha256(p.canonical(big)).digest())
+
+
+def test_v2_prefix_cannot_collide_with_legacy_canonical_bytes():
+    # Legacy signs the canonical bytes, which are a JSON object and so always begin with "{";
+    # v2 inputs begin with "a" (the ASCII prefix). One signature cannot serve both schemes.
+    assert p.SIG_V2_PREFIX == b"aevora-sig-v2\n" and p.SIG_V2_PREFIX.isascii()
+    assert p.SIG_V2_PREFIX[:1] != b"{"
+    for kind, msg in SAMPLES.items():
+        assert p.canonical(msg, p.SIG_FIELDS[kind]).startswith(b"{")
+    assert p.canonical({}) == b"{}"
 
 
 def test_pair_request_signed_by_device_key():

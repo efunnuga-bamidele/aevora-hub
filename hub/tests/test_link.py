@@ -46,6 +46,31 @@ async def test_forged_result_is_refused(hub):
         await device.ws.close()
 
 
+async def test_v2_signing_device_pairs_beats_and_answers_a_large_result(hub):
+    """A 0.1.5 agent signs scheme v2 (digest): pairing, Heartbeat and a ~1.3 MiB result verify."""
+    device = await paired(hub, "phone", v2=True)
+    try:
+        sending = asyncio.create_task(hub.link.send_request("phone", "device_status", {}))
+        big = {"png_base64": "QUJD" * (350 * 1024)}  # 1.4 MB of base64, like a screenshot
+        req = await device.answer_one(result=big)
+        result = await asyncio.wait_for(sending, 5)
+    finally:
+        await device.ws.close()
+    assert result["id"] == req["id"] and result["status"] == "done"
+    assert result["result"] == big
+
+
+async def test_forged_v2_result_is_refused(hub):
+    device = await paired(hub, v2=True)
+    try:
+        sending = asyncio.create_task(hub.link.send_request("phone", "device_status", {}))
+        await device.answer_one(signing_key=p.generate_key())
+        with pytest.raises(UntrustedResult, match="signature"):
+            await asyncio.wait_for(sending, 5)
+    finally:
+        await device.ws.close()
+
+
 async def test_timeout_gives_clear_message(tmp_path):
     hub = make_hub(tmp_path / "s", lifetime=1)
     await hub.link.start()

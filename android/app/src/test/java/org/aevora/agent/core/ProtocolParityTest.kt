@@ -111,6 +111,10 @@ class ProtocolParityTest {
             assertEquals(kind.name, expected, signed)
             assertTrue(kind.name, Signing.verify(expected, kind, public))
             assertFalse(Signing.verify(JsonObject(expected + ("device" to JsonPrimitive("dev-other"))), kind, public))
+            // What a 0.1.4 device sent (legacy scheme) still verifies.
+            val legacy = v.getValue("signed_legacy").jsonObject
+            assertTrue(kind.name, Signing.verify(legacy, kind, public))
+            assertFalse(Signing.verify(JsonObject(legacy + ("device" to JsonPrimitive("dev-other"))), kind, public))
             val roundTrip = when (kind) {
                 SignedKind.HandoffReply -> HandoffReply.fromJson(expected).toJson()
                 else -> FullControlGrant.fromJson(expected).toJson()
@@ -120,6 +124,70 @@ class ProtocolParityTest {
         val reply = vectors.first { it.getValue("kind").jsonPrimitive.content == "HandoffReply" }.getValue("signed").jsonObject
         assertEquals(reply, Envelope.parse(Envelope(EnvelopeType.HANDOFF_REPLY, reply).encode()).msg)
         assertEquals("handoff_reply", EnvelopeType.HANDOFF_REPLY.id)
+    }
+
+    /** The full message of a v2 vector: its `fill` (if any) sets result[field] = unit * repeat. */
+    private fun v2Message(v: JsonObject): JsonObject {
+        val m = v.getValue("message").jsonObject
+        val fill = v.getValue("fill") as? JsonObject ?: return m
+        val value = fill.getValue("unit").jsonPrimitive.content.repeat(fill.getValue("repeat").jsonPrimitive.content.toInt())
+        val result = JsonObject(m.getValue("result").jsonObject + (fill.getValue("field").jsonPrimitive.content to JsonPrimitive(value)))
+        return JsonObject(m + ("result" to result))
+    }
+
+    private fun hexOf(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+    /**
+     * Scheme v2: the device's kinds, signed here through a Keystore-like signer (refuses inputs
+     * over 16 KiB), give Python's signatures byte for byte, the signer sees 46 bytes even for the
+     * >= 1 MiB body, and both v2 and legacy signatures verify while tampered ones do not.
+     */
+    @Test
+    fun v2VectorsMatchPython() {
+        val vectors = Fixtures.parity.getValue("signature_v2_vectors").jsonArray.map { it.jsonObject }
+        assertTrue(vectors.any { it.getValue("canonical_length").jsonPrimitive.content.toInt() >= 1024 * 1024 })
+        for (v in vectors) {
+            val kind = SignedKind.valueOf(v.getValue("kind").jsonPrimitive.content)
+            assertTrue(kind.name, kind.deviceSigned)
+            val field = v.getValue("sig_field").jsonPrimitive.content
+            assertEquals(kind.sigField, field)
+            val public = v.getValue("public").jsonPrimitive.content
+            val signer = KeystoreLikeSigner(BcSigner.fromSeed(hex(v.getValue("seed_hex").jsonPrimitive.content)))
+            val msg = v2Message(v)
+            val canonical = CanonicalJson.encode(msg)
+            assertEquals(v.getValue("canonical_length").jsonPrimitive.content.toInt(), canonical.size)
+            assertEquals(v.getValue("canonical_sha256").jsonPrimitive.content, hexOf(java.security.MessageDigest.getInstance("SHA-256").digest(canonical)))
+            assertEquals(v.getValue("signed_bytes_hex").jsonPrimitive.content, hexOf(Signing.v2Bytes(canonical)))
+
+            val signed = Signing.sign(msg, kind, signer)
+            assertEquals(listOf(46), signer.inputs)
+            val v2Sig = v.getValue("sig_v2").jsonPrimitive.content
+            assertEquals(kind.name, v2Sig, signed.getValue(field).jsonPrimitive.content)
+
+            val legacy = JsonObject(msg + (field to JsonPrimitive(v.getValue("sig_legacy").jsonPrimitive.content)))
+            assertTrue(kind.name, Signing.verify(signed, kind, public))
+            assertTrue(kind.name, Signing.verify(legacy, kind, public))
+            for (s in listOf(signed, legacy)) {
+                assertFalse(kind.name, Signing.verify(JsonObject(s + ("tampered" to JsonPrimitive(1))), kind, public))
+            }
+        }
+        // A v2 signature over a different body does not verify this one.
+        val (a, b) = vectors.filter { it.getValue("kind").jsonPrimitive.content == "ActionResult" }.map { v2Message(it) to it }
+        val swapped = JsonObject(a.first + ("device_sig" to JsonPrimitive(b.second.getValue("sig_v2").jsonPrimitive.content)))
+        assertFalse(Signing.verify(swapped, SignedKind.ActionResult, b.second.getValue("public").jsonPrimitive.content))
+    }
+
+    /** Legacy input is canonical JSON and begins with `{`; v2 input begins with the ASCII prefix. */
+    @Test
+    fun v2PrefixCannotCollideWithLegacyInput() {
+        assertArrayEquals("aevora-sig-v2\n".toByteArray(Charsets.US_ASCII), Signing.V2_PREFIX)
+        assertEquals(46, Signing.v2Bytes(ByteArray(0)).size)
+        assertTrue(Signing.V2_PREFIX[0] != '{'.code.toByte())
+        for (case in Fixtures.parity.getValue("canonical").jsonArray) {
+            assertEquals('{'.code.toByte(), case.jsonObject.getValue("canonical").jsonPrimitive.content.toByteArray(Charsets.UTF_8)[0])
+        }
+        // The Hub's kinds stay legacy: the README vector still signs to the same bytes (above).
+        assertEquals(setOf(SignedKind.ActionRequest, SignedKind.PairAccept), SignedKind.entries.filter { !it.deviceSigned }.toSet())
     }
 
     @Test

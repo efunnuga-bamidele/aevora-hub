@@ -4,6 +4,7 @@ The canonical form is documented in shared/protocol/README.md so the Kotlin side
 same bytes. Keys and signatures are base64url without padding.
 """
 import base64
+import hashlib
 import heapq
 import json
 import time
@@ -88,23 +89,44 @@ def public_b64(private_key):
     return b64u_encode(raw)
 
 
-def sign(msg, kind, private_key):
-    """Return a copy of msg with its signature field set."""
+# Signature scheme v2 (shared/protocol/README.md): Ed25519 over this ASCII prefix and the 32-byte
+# SHA-256 of the canonical bytes, so the signer sees 46 bytes whatever the message size (Android
+# Keystore's Ed25519 refuses inputs above about 16 KiB). The legacy scheme signs the canonical
+# bytes themselves, which always begin with "{", so no legacy input can equal a v2 input.
+SIG_V2_PREFIX = b"aevora-sig-v2\n"
+
+
+def signed_bytes_v2(msg, sig_field):
+    """The bytes a v2 signature covers: SIG_V2_PREFIX + SHA-256(canonical(msg, sig_field))."""
+    return SIG_V2_PREFIX + hashlib.sha256(canonical(msg, sig_field)).digest()
+
+
+def sign(msg, kind, private_key, v2=False):
+    """Return a copy of msg with its signature field set (legacy scheme unless v2)."""
     field = SIG_FIELDS[kind]
     signed = {k: v for k, v in msg.items() if k != field}
-    signed[field] = b64u_encode(private_key.sign(canonical(signed, field)))
+    data = signed_bytes_v2(signed, field) if v2 else canonical(signed, field)
+    signed[field] = b64u_encode(private_key.sign(data))
     return signed
 
 
 def verify(msg, kind, public_key_b64):
-    """True only if msg carries a valid signature by public_key_b64."""
+    """True only if msg carries a valid v2 or legacy signature by public_key_b64."""
     field = SIG_FIELDS[kind]
     try:
         key = Ed25519PublicKey.from_public_bytes(b64u_decode(public_key_b64))
-        key.verify(b64u_decode(msg[field]), canonical(msg, field))
-    except (InvalidSignature, KeyError, TypeError, ValueError):
+        sig = b64u_decode(msg[field])
+        data = canonical(msg, field)
+    except (KeyError, TypeError, ValueError):
         return False
-    return True
+    # v2 first (what devices send from 0.1.5), then legacy (0.1.4 devices, the Hub's own requests).
+    for signed_bytes in (SIG_V2_PREFIX + hashlib.sha256(data).digest(), data):
+        try:
+            key.verify(sig, signed_bytes)
+        except InvalidSignature:
+            continue
+        return True
+    return False
 
 
 # --- validation ------------------------------------------------------------------------------
