@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,6 +31,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
@@ -39,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.aevora.agent.core.DeviceKind
 import org.aevora.agent.link.HubPairing
+import org.aevora.agent.link.LinkState
 import org.aevora.agent.link.NotificationAccess
 import org.aevora.agent.link.OkHttpSockets
 import org.aevora.agent.link.PairingClient
@@ -47,9 +51,20 @@ import org.aevora.agent.link.PairingInput
 import org.aevora.agent.service.AgentAccessibilityService
 import org.aevora.agent.service.AgentControl
 import org.aevora.agent.service.NotificationService
+import org.aevora.agent.setup.Light
+import org.aevora.agent.setup.checklist
+import org.aevora.agent.ui.AevoraScreen
 import org.aevora.agent.ui.ChecklistScreen
+import org.aevora.agent.ui.InfoCard
+import org.aevora.agent.ui.LabelValue
 import org.aevora.agent.ui.PicklistScreen
+import org.aevora.agent.ui.SectionHeader
 import org.aevora.agent.ui.SettingsLinks
+import org.aevora.agent.ui.StatusDot
+import org.aevora.agent.ui.StatusIcon
+import org.aevora.agent.ui.StatusTone
+import org.aevora.agent.ui.gatherSetupFacts
+import org.aevora.agent.ui.theme.AevoraTheme
 
 /**
  * Pairing, the on/off switch, notification and accessibility access, the Aevora Share folder, the banking-apps
@@ -77,7 +92,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            AevoraTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     AgentScreen(application as AgentApplication)
                 }
@@ -160,6 +175,14 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(resumes) { refresh() }
+        // The Setup card's "n of m checks OK", from the same facts and rows as the checklist.
+        var setupCounts by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+        LaunchedEffect(resumes) {
+            setupCounts = withContext(Dispatchers.IO) {
+                val rows = checklist(gatherSetupFacts(app, app.store.hostsHub)).flatMap { it.rows }
+                rows.count { it.light == Light.GREEN } to rows.size
+            }
+        }
         LaunchedEffect(Unit) {
             if (!withContext(Dispatchers.IO) { app.store.checklistSeen }) showChecklist = true
         }
@@ -194,33 +217,149 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Aevora Agent", style = MaterialTheme.typography.headlineSmall)
-            Text(keyLabel, style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = { showChecklist = true }) { Text("Setup checklist") }
-            val p = paired
-            if (p == null) {
-                Text("Not paired. Scan the pairing QR on the Hub, or paste its pairing code.")
-                val problem = input.message
-                OutlinedTextField(
-                    value = pasted, onValueChange = { pasted = it }, label = { Text("Pairing code (JSON)") },
-                    modifier = Modifier.fillMaxWidth(), minLines = 3, isError = problem != null,
-                    supportingText = if (problem != null) { { Text(problem) } } else null,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(enabled = !busy, onClick = {
-                        scanner.launch(
-                            ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                .setPrompt("Scan the Hub's pairing QR").setBeepEnabled(false).setOrientationLocked(false),
-                        )
-                    }) { Text("Scan QR") }
-                    OutlinedButton(enabled = !busy && input.canPair, onClick = { pair(pasted) }) { Text("Pair") }
+        val p = paired
+        AevoraScreen(title = "Aevora Agent", subtitle = Build.MODEL) {
+            message?.let {
+                InfoCard(container = MaterialTheme.colorScheme.secondaryContainer) {
+                    Text(it, color = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
-            } else {
-                Text("Paired as ${p.deviceId}")
-                Text(p.hubUrl, style = MaterialTheme.typography.bodySmall)
-                Text(if (kill) "Off (kill switch)" else "Link: ${linkState.name.lowercase()}")
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            }
+
+            SectionHeader("Link to the Hub")
+            InfoCard {
+                if (p == null) {
+                    StatusLine(StatusTone.ERROR, "Not paired", Build.MODEL)
+                    Text("Not paired. Scan the pairing QR on the Hub, or paste its pairing code.", style = MaterialTheme.typography.bodyMedium)
+                    val problem = input.message
+                    OutlinedTextField(
+                        value = pasted, onValueChange = { pasted = it }, label = { Text("Pairing code (JSON)") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 3, isError = problem != null,
+                        supportingText = if (problem != null) { { Text(problem) } } else null,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
+                            scanner.launch(
+                                ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    .setPrompt("Scan the Hub's pairing QR").setBeepEnabled(false).setOrientationLocked(false),
+                            )
+                        }) { Text("Scan QR") }
+                        OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy && input.canPair, onClick = { pair(pasted) }) { Text("Pair") }
+                    }
+                } else {
+                    val (tone, word) = when {
+                        kill -> StatusTone.ERROR to "Off (kill switch)"
+                        linkState == LinkState.CONNECTED -> StatusTone.OK to "Connected"
+                        linkState == LinkState.STOPPED -> StatusTone.ERROR to "Not connected"
+                        linkState == LinkState.CONNECTING -> StatusTone.WARN to "Connecting…"
+                        else -> StatusTone.WARN to "Reconnecting…"
+                    }
+                    StatusLine(tone, word, Build.MODEL)
+                    LabelValue("Hub", p.hubUrl)
+                }
+            }
+
+            SectionHeader("This device")
+            InfoCard {
+                if (p != null) LabelValue("Paired as", p.deviceId)
+                LabelValue("Device key", keyLabel)
+                if (p != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    val share = shareLabel
+                    if (share == null) {
+                        Text(
+                            "No Aevora Share folder yet, so the Hub cannot list, copy, put or delete files.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else {
+                        LabelValue("Aevora Share folder", share)
+                        Text(
+                            "The Hub reaches files in this folder only.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FilledTonalButton(onClick = { chooseShare.launch(null) }) {
+                        Text(if (share == null) "Choose Aevora Share folder" else "Change Aevora Share folder")
+                    }
+                }
+            }
+
+            SectionHeader("Setup")
+            InfoCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val counts = setupCounts
+                    if (counts != null) {
+                        val allOk = counts.first == counts.second
+                        StatusIcon(if (allOk) StatusTone.OK else StatusTone.WARN, if (allOk) "All OK" else "Needs attention")
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            counts?.let { "${it.first} of ${it.second} checks OK" } ?: "Checking…",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            "Access, screen lock, battery and the Hub",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FilledTonalButton(onClick = { showChecklist = true }) { Text("Open") }
+                }
+                if (p != null) {
+                    if (notificationAccess == NotificationAccess.NOT_STARTED) {
+                        AttentionRow("Notification access is on, but the reader has not started, so the Hub cannot list your notifications.") {
+                            FilledTonalButton(onClick = {
+                                NotificationService.restart(this@MainActivity)
+                                scope.launch {
+                                    delay(1_500)
+                                    refresh()
+                                }
+                            }) { Text("Restart reader") }
+                        }
+                    }
+                    if (notificationAccess == NotificationAccess.OFF) {
+                        AttentionRow(
+                            "Notification access is off, so the Hub cannot list your notifications.",
+                            RESTRICTED_HINT,
+                        ) {
+                            FilledTonalButton(onClick = { SettingsLinks.notificationAccess(this@MainActivity) }) { Text("Turn on notification access") }
+                        }
+                    }
+                    if (!accessibility) {
+                        AttentionRow(
+                            "Accessibility is off, so the Hub cannot read the screen, open apps, tap or type.",
+                            RESTRICTED_HINT,
+                        ) {
+                            FilledTonalButton(onClick = { SettingsLinks.accessibility(this@MainActivity) }) { Text("Turn on accessibility") }
+                        }
+                    }
+                }
+            }
+
+            SectionHeader("Actions")
+            InfoCard {
+                if (p != null) {
+                    FilledTonalButton(onClick = { editPicklist = true }, modifier = Modifier.fillMaxWidth()) { Text("Banking and payment apps") }
+                }
+                OutlinedButton(onClick = { showChecklist = true }, modifier = Modifier.fillMaxWidth()) { Text("Setup checklist") }
+                if (p != null) {
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { AgentControl.unpair(this@MainActivity) }
+                            refresh()
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Unpair") }
+                }
+            }
+
+            if (p != null) {
+                SectionHeader("Kill switch")
+                InfoCard {
+                    Text(
+                        if (kill) "The agent is off. Turn it on to let the Hub reach this device again."
+                        else "Stop turns the agent off at once: cards and grants are cancelled and the link closes.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     if (kill) {
                         Button(onClick = {
                             askNotifications()
@@ -228,59 +367,55 @@ class MainActivity : ComponentActivity() {
                                 withContext(Dispatchers.IO) { AgentControl.turnOn(this@MainActivity) }
                                 refresh()
                             }
-                        }) { Text("Turn on") }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Turn on") }
                     } else {
-                        Button(onClick = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) { AgentControl.kill(this@MainActivity) }
-                                refresh()
-                            }
-                        }) { Text("Stop") }
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { AgentControl.kill(this@MainActivity) }
+                                    refresh()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                        ) { Text("Stop") }
                     }
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { AgentControl.unpair(this@MainActivity) }
-                            refresh()
-                        }
-                    }) { Text("Unpair") }
                 }
-                if (notificationAccess == NotificationAccess.NOT_STARTED) {
-                    Text("Notification access is on, but the reader has not started, so the Hub cannot list your notifications.")
-                    Button(onClick = {
-                        NotificationService.restart(this@MainActivity)
-                        scope.launch {
-                            delay(1_500)
-                            refresh()
-                        }
-                    }) { Text("Restart reader") }
-                }
-                if (notificationAccess == NotificationAccess.OFF) {
-                    Text("Notification access is off, so the Hub cannot list your notifications.")
-                    Button(onClick = { SettingsLinks.notificationAccess(this@MainActivity) }) { Text("Turn on notification access") }
-                    Text(
-                        "If Android says the setting is restricted: App info > menu (three dots) > Allow restricted settings, then try again.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                if (!accessibility) {
-                    Text("Accessibility is off, so the Hub cannot read the screen, open apps, tap or type.")
-                    Button(onClick = { SettingsLinks.accessibility(this@MainActivity) }) { Text("Turn on accessibility") }
-                    Text(
-                        "If Android says the setting is restricted: App info > menu (three dots) > Allow restricted settings, then try again.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                val share = shareLabel
-                Text(
-                    if (share == null) "No Aevora Share folder yet, so the Hub cannot list, copy, put or delete files."
-                    else "Aevora Share folder: $share. The Hub reaches files in this folder only.",
-                )
-                OutlinedButton(onClick = { chooseShare.launch(null) }) {
-                    Text(if (share == null) "Choose Aevora Share folder" else "Change Aevora Share folder")
-                }
-                OutlinedButton(onClick = { editPicklist = true }) { Text("Banking and payment apps") }
             }
-            message?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
         }
+    }
+
+    /** A status dot, a status word and the device it is about. */
+    @Composable
+    private fun StatusLine(tone: StatusTone, word: String, device: String) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatusDot(tone, 12.dp)
+            Column {
+                Text(word, style = MaterialTheme.typography.titleMedium)
+                Text(device, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    /** Something that stops the Hub working, with its fix button. */
+    @Composable
+    private fun AttentionRow(text: String, hint: String? = null, fix: @Composable () -> Unit) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatusIcon(StatusTone.WARN, "Needs attention", size = 24.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text, style = MaterialTheme.typography.bodyMedium)
+                hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                fix()
+            }
+        }
+    }
+
+    private companion object {
+        const val RESTRICTED_HINT =
+            "If Android says the setting is restricted: App info > menu (three dots) > Allow restricted settings, then try again."
     }
 }
