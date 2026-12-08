@@ -163,6 +163,29 @@ def test_over_long_expiry_refused():
         assert err.value.reason == "lifetime"
 
 
+def test_future_dated_refused():
+    guard = make_guard()  # clock at 1_765_152_010
+    guard.accept(request("req-skew-30s", issued=1_765_152_040))
+    for issued in (1_765_152_041, 1_765_152_010 + 10 * 86400):
+        with pytest.raises(p.ReplayError) as err:
+            guard.accept(request(f"req-future-{issued}", issued=issued))
+        assert err.value.reason == "future"
+
+
+def test_request_from_before_link_start_refused_after_restart():
+    clock = Clock(1_765_152_010)
+    before = p.ReplayGuard(clock=clock, link_started_at=1_765_152_000)
+    old = request("req-old-0001", issued=1_765_152_010)
+    before.accept(old)
+    clock.now += 30  # restart: a new guard has forgotten every id; the link start is new
+    after = p.ReplayGuard(clock=clock, link_started_at=clock.now)
+    with pytest.raises(p.ReplayError) as err:
+        after.accept(old)
+    assert err.value.reason == "before_link_start"
+    after.accept(request("req-grace-0001", issued=clock.now - 5))
+    after.accept(request("req-fresh-0001", issued=clock.now))
+
+
 def test_memory_is_bounded():
     clock = Clock(1_765_152_010)
     guard = p.ReplayGuard(capacity=2, clock=clock)

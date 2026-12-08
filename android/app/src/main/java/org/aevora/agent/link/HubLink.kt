@@ -75,7 +75,7 @@ class HubLink(
     private val log: (String) -> Unit = {},
     private val onState: (LinkState) -> Unit = {},
 ) {
-    private val replay = ReplayGuard(clock = clock::now)
+    private val replay = ReplayGuard(clock = clock::now).apply { linkStartedAt = store.linkStartedAt }
     private var running = false
     private var generation = 0
     private var socket: LinkSocket? = null
@@ -95,6 +95,10 @@ class HubLink(
         if (store.pairing == null) return false
         if (running) return true
         running = true
+        // A new link session: requests issued before it were either answered or are not ours to run.
+        val startedAt = clock.now()
+        store.linkStartedAt = startedAt
+        replay.linkStartedAt = startedAt
         backoff.reset()
         connect()
         return running

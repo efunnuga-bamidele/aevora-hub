@@ -41,6 +41,27 @@ class ReplayGuardTest {
     }
 
     @Test
+    fun futureDatedRefused() {
+        val guard = ReplayGuard(clock = Clock(1_765_152_010))
+        guard.accept("req-skew-30s", issued = 1_765_152_040)
+        for (issued in listOf(1_765_152_041L, 1_765_152_010L + 10 * 86_400)) {
+            refused(ReplayReason.FUTURE) { guard.accept("req-future-$issued", issued = issued) }
+        }
+    }
+
+    @Test
+    fun requestFromBeforeLinkStartRefusedAfterRestart() {
+        val clock = Clock(1_765_152_010)
+        val before = ReplayGuard(clock = clock).apply { linkStartedAt = 1_765_152_000 }
+        before.accept("req-old-0001", issued = 1_765_152_010)
+        clock.now += 30 // restart: a new guard has forgotten every id; the link start is new
+        val after = ReplayGuard(clock = clock).apply { linkStartedAt = clock.now }
+        refused(ReplayReason.BEFORE_LINK_START) { after.accept("req-old-0001", issued = 1_765_152_010) }
+        after.accept("req-grace-0001", issued = clock.now - 5)
+        after.accept("req-fresh-0001", issued = clock.now)
+    }
+
+    @Test
     fun memoryIsBounded() {
         val clock = Clock(1_765_152_010)
         val guard = ReplayGuard(capacity = 2, clock = clock)
