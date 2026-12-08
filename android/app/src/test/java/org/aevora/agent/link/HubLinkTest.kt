@@ -18,6 +18,7 @@ import org.aevora.agent.guardian.Grants
 import org.aevora.agent.guardian.Guardian
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,9 +41,9 @@ class HubLinkTest {
     private val notes = FakeNotifications()
     private val audit = MemoryAudit()
 
-    private fun link(sockets: SocketFactory = this.sockets, kv: KeyValueStore = this.kv) = HubLink(
+    private fun link(sockets: SocketFactory = this.sockets, kv: KeyValueStore = this.kv, screen: ScreenPort = FakeScreen(on = false)) = HubLink(
         AgentStore(kv), deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, status, "0.1.0-test",
-        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, FakeScreen(on = false), FakeLauncher(), "org.aevora.agent"), FilesTool(MemoryShare()),
+        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, screen, FakeLauncher(), "org.aevora.agent"), FilesTool(MemoryShare()),
         audit, Backoff(random = Random(7)),
     )
 
@@ -137,6 +138,24 @@ class HubLinkTest {
         assertEquals(JsonPrimitive(false), body["tailnet_reachable"])
         assertEquals(JsonPrimitive("0.1.0-test"), body["app_version"])
         assertEquals(JsonPrimitive("wrapped"), body["key_path"])
+    }
+
+    @Test
+    fun anActiveBankBesideAFocusedWindowThatCannotBeReadBlocksNotifications() {
+        store.picklistSeen = true
+        val screen = FakeScreen().apply {
+            windowList = listOf(
+                ScreenWindow(6, WindowKind.APPLICATION, active = false, focused = true, pkg = ""),
+                ScreenWindow(7, WindowKind.APPLICATION, active = true, focused = false, pkg = "com.chase.bank"),
+            )
+        }
+        link(screen = screen).start()
+        sockets.last.receive(request(tool = "list_notifications"))
+        val result = ActionResult.fromJson(sockets.last.results().single())
+        assertEquals(ResultStatus.BLOCKED, result.status)
+        assertFalse(result.result.toString().contains("chase"))
+        assertNull(approvals.current())
+        assertEquals(0, notes.reads)
     }
 
     @Test
