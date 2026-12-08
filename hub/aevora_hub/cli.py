@@ -1,4 +1,4 @@
-"""aevora-hub serve [--no-auth] | off | on | status | revoke
+"""aevora-hub serve [--no-auth] | off | on | status | revoke | export FILE | import FILE [--replace]
 
 serve runs three loopback listeners in one process: MCP over streamable HTTP at /mcp (Funnel
 publishes it with the OAuth paths), the device WebSocket and the admin page (tailnet only via
@@ -7,6 +7,7 @@ publishes it with the OAuth paths), the device WebSocket and the admin page (tai
 import argparse
 import asyncio
 import contextlib
+import getpass
 import ipaddress
 import os
 import signal
@@ -40,6 +41,70 @@ NO_AUTH_WARNING = """
 !!  Do NOT publish it with Tailscale Funnel or serve while it runs like this. !!
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 """
+
+
+def ask_passphrase(prompt=None):
+    """Ask twice, never echoed; never taken from the command line."""
+    from .move import MIN_PASSPHRASE
+    prompt = prompt or getpass.getpass
+    first = prompt("Bundle passphrase: ")
+    if len(first) < MIN_PASSPHRASE:
+        raise SystemExit(f"The passphrase must be at least {MIN_PASSPHRASE} characters.")
+    if prompt("Same passphrase again: ") != first:
+        raise SystemExit("The two passphrases differ; nothing was done.")
+    return first
+
+
+def tailscale_name(cfg):
+    """The fixed machine name: the first label of public_base_url's host."""
+    return (cfg.public_host.split(".")[0] if cfg.public_host else "") or "aevora-hub"
+
+
+def import_steps(cfg):
+    name = tailscale_name(cfg)
+    return f"""
+Next steps on this host:
+  1. Copy config.toml here too ({cfgmod.config_path()}) and the same GitHub OAuth app
+     credentials (AEVORA_HUB_GITHUB_CLIENT_ID / _SECRET, or the oauth_secret_file); the
+     sign-in state in the bundle only opens with the same client secret.
+  2. In the Tailscale admin console remove or rename the old machine, then give this one the
+     fixed name {name!r} (Machines > Edit machine name, or: tailscale set --hostname={name}).
+  3. Publish the listeners:
+       tailscale funnel --bg {cfg.mcp_port}
+       tailscale serve --bg --https={cfg.device_port} http://127.0.0.1:{cfg.device_port}
+       tailscale serve --bg --https={cfg.admin_port} http://127.0.0.1:{cfg.admin_port}
+  4. The Hub is switched off. When the old host is stopped, run: aevora-hub on
+     then: aevora-hub serve
+"""
+
+
+def cmd_export(cfg, file, prompt=None):
+    from .audit import Audit
+    from .move import BundleError, export_bundle
+    passphrase = ask_passphrase(prompt)
+    audit = Audit(cfg.state_dir)
+    try:
+        out = export_bundle(cfg.state_dir, file, passphrase, audit)
+    except BundleError as exc:
+        raise SystemExit(str(exc)) from None
+    finally:
+        audit.close()
+    print(f"Bundle written to {out} (owner-only). This Hub is now switched off (moved): it "
+          "refuses every tool and has cancelled waiting requests.\n"
+          "Stop its `aevora-hub serve` process, copy the bundle to the new host and run "
+          "`aevora-hub import <file>` there. Keep the passphrase; it is not stored anywhere.")
+
+
+def cmd_import(cfg, file, replace, prompt=None):
+    from .move import BundleError, import_bundle
+    passphrase = (prompt or getpass.getpass)("Bundle passphrase: ")
+    try:
+        aside = import_bundle(open(file, "rb").read(), passphrase, cfg.state_dir, replace)
+    except BundleError as exc:
+        raise SystemExit(str(exc)) from None
+    print(f"Hub state loaded into {cfg.state_dir}." +
+          (f" The earlier state was moved aside to {aside}." if aside else ""))
+    print(import_steps(cfg))
 
 
 def build_hub(cfg):
@@ -103,10 +168,23 @@ def main(argv=None):
     sub.add_parser("on", help="switch the Hub back on")
     sub.add_parser("status", help="show whether the Hub is on or off")
     sub.add_parser("revoke", help="void every OAuth token and session issued so far")
+    exp = sub.add_parser("export", help="switch this Hub off and write an encrypted bundle of "
+                                        "its state, to move it to another host")
+    exp.add_argument("file")
+    imp = sub.add_parser("import", help="load a bundle made by export (the Hub stays off)")
+    imp.add_argument("file")
+    imp.add_argument("--replace", action="store_true",
+                     help="the state folder is not empty: move it aside and load the bundle")
     args = parser.parse_args(argv)
 
     cfg = cfgmod.load()
+    if args.cmd == "import":  # before anything writes into the state folder
+        cmd_import(cfg, args.file, args.replace)
+        return 0
     cfg.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if args.cmd == "export":
+        cmd_export(cfg, args.file)
+        return 0
     if args.cmd == "serve":
         if args.no_auth:
             check_no_auth(cfgmod.LOOPBACK, os.environ)
@@ -120,7 +198,9 @@ def main(argv=None):
         audit.log("kill", status=args.cmd)
         print(f"Aevora Hub is switched {args.cmd}")
     elif args.cmd == "status":
-        print(f"Aevora Hub is switched {'off' if state.is_off(cfg.state_dir) else 'on'}")
+        reason = state.off_reason(cfg.state_dir)
+        print(f"Aevora Hub is switched {'off' if state.is_off(cfg.state_dir) else 'on'}"
+              + (f" ({reason})" if reason else ""))
     elif args.cmd == "revoke":
         state.revoke_all(cfg.state_dir)
         audit.log("revoke", status="done")

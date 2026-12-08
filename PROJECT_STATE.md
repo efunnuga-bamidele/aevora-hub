@@ -19,7 +19,7 @@ Last updated: 8 Dec 2026 (end of Phase 2). Read this first in any new session.
 |---|---|
 | 1 Design | Done: `docs/DESIGN.md` |
 | 2 Android Agent | Done 8 Dec 2026: protocol, Guardian parity, pairing, link, approval cards, notifications, screen tools, files, screenshot, release workflow; security review + re-review, three fix rounds (PRs #2–#8). Low leftovers tracked in an issue |
-| 3 Hub | Approved by Dele 8 Dec 2026 to start after the Phase 2 review; includes moving the Hub between tablet, phone, laptop or cloud (export/import, fixed `aevora-hub` tailnet name) |
+| 3 Hub | In progress. Slice (a) Hub core: PR #10 (`feat/hub-core`). Slice (b) on `feat/hub-move`: typed MCP tools with Kotlin arg parity, sign-in refused at the token step, OAuth state and audit head in `state_dir`, `aevora-hub export`/`import` to move the Hub (fixed `aevora-hub` tailnet name). Open: device-side cancel of an approval card when the Hub moves (needs a protocol message) |
 | 4 Tests + setup guide | Not started |
 
 ## Build environment note

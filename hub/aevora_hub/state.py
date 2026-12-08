@@ -16,12 +16,22 @@ def is_off(state_dir):
     return (Path(state_dir) / KILL_FILE).exists()
 
 
-def set_off(state_dir, off):
+def set_off(state_dir, off, reason=None):
+    """Switch the Hub off (optionally saying why, e.g. "moved") or back on."""
     path = Path(state_dir) / KILL_FILE
     if off:
-        write_private(path, f"{int(time.time())}\n")
+        write_private(path, f"{int(time.time())}{' ' + reason if reason else ''}\n")
     else:
         path.unlink(missing_ok=True)
+
+
+def off_reason(state_dir):
+    """The reason given when the Hub was switched off, or None."""
+    try:
+        parts = (Path(state_dir) / KILL_FILE).read_text(encoding="utf-8").split(maxsplit=1)
+    except FileNotFoundError:
+        return None
+    return parts[1].strip() if len(parts) > 1 else None
 
 
 def revoke_all(state_dir, clock=time.time):
