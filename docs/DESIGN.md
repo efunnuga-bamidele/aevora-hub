@@ -274,27 +274,51 @@ approval on the device, as set in the rules.
 
 Added effort: one small slice in Phase 3 (Termux packaging, start-on-boot, TailSocks setup in `SETUP.md`).
 
-## 12. Send to ChatGPT hand-off (requested 8 Dec 2026, proposal)
+## 12. Send to ChatGPT hand-off (Dele, 8 Dec 2026)
 
-One Hub tool, `chatgpt_handoff(prompt, device?)`, no OpenAI API. The ChatGPT Android app must be
-installed and signed in on the device that does the hand-off.
+One Hub feature with a **Send mode** toggle. No OpenAI API. The ChatGPT app must be installed and
+signed in on the device used for "Ask me"; Google Chrome with Claude in Chrome on the laptop for
+"Full control".
 
-### Modes
+### Ask me (default, ordinary use of ChatGPT)
 
-| Mode | Who presses Send | What happens | Guardian |
-|---|---|---|---|
-| **Ask me** (default) | You | Agent opens the ChatGPT app with the prompt in the message box (share intent, or paste through accessibility). Card: "Prompt ready in ChatGPT, press Send". Optional **Bring reply back** button: at your tap, the agent reads the latest reply once and returns it to Claude. | OPEN + TYPE_TEXT; nothing is sent by the agent |
-| **Full control** | The agent | Agent types, presses Send, waits for the reply to finish, reads it, returns it to Claude, and Claude continues. | New category `AI_HANDOFF` (tier 3). Allowed only inside a **Full control grant** you approve on the device |
+1. Claude calls `chatgpt_handoff(prompt, device?)`.
+2. The Android Agent opens the ChatGPT app with the prompt in the message box (share intent; if the
+   app ignores it, paste into the box through accessibility). Card: "Prompt ready, press Send".
+   The agent never presses Send in this mode.
+3. When the reply is ready, Dele taps ChatGPT's own **Copy** button, then **Bring back** on the
+   Aevora card or notification.
+4. Bring back opens a small Aevora window (Android only lets the app in front read the clipboard),
+   shows the first lines for a glance, and on **Send to Claude** passes the text to the Hub.
+   Claude collects it with `chatgpt_reply(handoff_id)`, which waits up to 10 minutes.
+5. Clipboard text is read once, only at that tap; lines that look secret are hidden by the Hub.
 
-### Where Full control runs
+Guardian: OPEN + TYPE_TEXT for step 2; READ_DEVICE for step 4, approved by the tap itself.
 
-| Path | Works with laptop off | Limits enforced | Notes |
-|---|---|---|---|
-| Tablet/phone Android Agent drives the ChatGPT app (*not built*) | Yes | Would need the device to count and refuse; not implemented | Same accessibility engine as Phase 2 |
-| **Claude in Chrome on the laptop** (what Full control is today) | No | Only advisory: Chrome actions do not pass through the Hub, so Claude must ask the Hub for a slot first | Needs Google Chrome (not other Chromium browsers), desktop only |
+### Full control (off by default)
 
-**How Full control is enforced (as built, Phase 3 review).** Full control is executed by Claude
-in Chrome on the laptop. The Hub's grant and slot gate (`chatgpt_fullcontrol_claim`) is
+Claude in Chrome on the laptop types the prompt on chatgpt.com, presses Send, waits for the reply,
+reads it and continues. (Full control on the phone or tablet, with the Android Agent driving the
+ChatGPT app, is not built.)
+
+- **Turning it on** shows a warning on the device, every time: *Full control conflicts with OpenAI's
+  terms (no automatic or programmatic extraction of output) and could put your ChatGPT account at
+  risk.* Dele must confirm each time; there is no "don't ask again".
+- **Grant**, chosen on that card: *for this task* (one task id) or *for a set time* (15 min, 1 h,
+  2 h, 4 h max), signed by the device. Shown in the persistent notification with a countdown.
+- **Daily auto-send limit**: default 10, set only on the device (0–100); Claude cannot raise it.
+  At the limit, the hand-off drops to Ask me.
+- **Log**: every prompt and reply, encrypted at rest on the Hub host, 30 days, listable and
+  clearable with `aevora-hub handoff-log`, never committed. `audit.db` keeps its usual generic row.
+- **Fallback to Ask me** when anything is unexpected: message box, Send button or reply area not
+  found, a sign-in or "verify you are human" page, a rate-limit message, or no finished reply within
+  120 s. Claude stops, records the reason and switches to Ask me; it never solves CAPTCHAs.
+- **Floors still apply**: prompts with secret-looking text are refused; in replies, lines that
+  look secret (alone or read with the next line) are hidden; nothing read from a banking/password
+  app is ever forwarded.
+- **Untrusted reply**: ChatGPT's reply is returned to Claude marked as outside content.
+
+**How Full control is enforced (as built, Phase 3 review).** The Hub's grant and slot gate is
 **advisory**: Claude is instructed to claim a slot before every send and to stop when told to use
 Ask me, and the Hub counts slots against the device-signed daily limit, but the Hub cannot block
 a browser click, so nothing stops a send made without a slot. On phones and tablets the Agent
@@ -303,37 +327,21 @@ shows an approval card. The grant ends when it expires, when the device reports 
 granting device's link drops or it sends no Heartbeat for 90 s, and when the Hub is switched
 off, revoked or exported.
 
-### Grants, limits, fallback
+How the Hub keeps Full control honest. Claude in Chrome acts in the browser directly, so its clicks
+do not pass through the Hub. The Hub is therefore a gate Claude must use, not a wall:
 
-- **Full control grant**, approved on the device card: *per task* (one task id, up to N sends) or
-  *for a set time* (15 min, 1 h, 2 h; max 4 h). Shown in the persistent notification with a
-  countdown. Kill switch voids it.
-- **Daily auto-send limit**: default 10, changed only on the device (Claude cannot raise it).
-  At the limit, the hand-off drops to Ask me.
-- **Automatic fallback to Ask me** when anything looks different: expected screen anchors
-  missing (message box, Send button, reply area), ChatGPT app version changed since last check,
-  sign-in screen, "verify you are human" page, rate-limit message, or no finished reply within
-  120 s. The agent stops, logs the reason, and opens Ask me instead. It never solves CAPTCHAs.
-- **Floors still apply**: prompts with secret-looking text are refused; in replies, lines that
-  look secret (alone or read with the next line) are hidden; no files outside the
-  Aevora Share folder; nothing read from a banking/password app is ever forwarded.
-- **Untrusted reply**: ChatGPT's reply is returned to Claude marked as outside content.
+| Tool | What it does |
+|---|---|
+| `chatgpt_fullcontrol_claim(task_id, prompt)` | Returns a single-use send slot only if a grant is active, the daily count is under the limit and the prompt passes the floors; otherwise returns "use Ask me" |
+| `chatgpt_fullcontrol_record(slot, reply or fallback_reason)` | Writes the log row and closes the slot |
 
-### Hand-off log
+The connector's instructions tell Claude to send nothing in Full control without a slot. Full
+control works only while the laptop is on with Chrome open.
 
-One row per hand-off: time, device, mode, grant id, prompt, reply (or fallback reason). Unlike
-`audit.db`, this log holds the text, so it is **encrypted at rest** on the tablet (key in Android
-Keystore), kept 30 days by default, viewable and clearable on the device, and never committed.
-`audit.db` gets the usual generic row.
+To check on setup day: Claude in Chrome needs Google Chrome itself, not Chromium or other
+Chromium-based browsers. On Aevora that means Chrome installed so its native messaging works
+(an RPM in the image rather than a Flatpak).
 
-### Account risk (please read)
+### Built
 
-OpenAI's Terms of Use forbid automatically or programmatically extracting Output. Full control
-reads replies automatically, so it carries a risk to your ChatGPT account. Ask me (you press Send)
-is ordinary use; Bring reply back is a one-off read at your tap, lower risk but not zero. The
-OpenAI API is the risk-free route for automatic use, if you ever want it.
-
-### Effort
-
-+1 builder slice in Phase 3 (ChatGPT app driver, `chatgpt_handoff` tool, grant card, encrypted
-log), covered by the existing security review. Total about 9 agent runs.
+Phase 3: Hub tools, Bring back window, warning and grant card, encrypted log (PRs #14–#17).
