@@ -15,12 +15,16 @@ import org.aevora.agent.device.AndroidDeviceStatus
 import org.aevora.agent.link.Clock
 import org.aevora.agent.link.ExecutorScheduler
 import org.aevora.agent.link.HubLink
+import org.aevora.agent.link.LinkSlot
 import org.aevora.agent.link.LinkState
 import org.aevora.agent.link.OkHttpSockets
 
-/** Foreground service holding the [HubLink]. Refuses to run while the kill switch is on. */
+/**
+ * Foreground service holding the [HubLink], in a [LinkSlot] so that a Stop or kill arriving while
+ * the link is still starting leaves no link open. Refuses to run while the kill switch is on.
+ */
 class AgentService : Service() {
-    private var link: HubLink? = null
+    private var slot: LinkSlot? = null
     private var scheduler: ExecutorScheduler? = null
     private val app get() = application as AgentApplication
 
@@ -34,36 +38,41 @@ class AgentService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, shown)
         }
-        if (link != null) return START_STICKY
+        if (slot != null) return START_STICKY
         val worker = ExecutorScheduler()
         scheduler = worker
-        worker.schedule(0) { startLink() }
+        val next = LinkSlot { makeLink(worker) }
+        slot = next
+        worker.schedule(0) { startLink(next) }
         return START_STICKY
     }
 
-    private fun startLink() {
+    private fun startLink(slot: LinkSlot) {
         if (app.store.kill || app.store.pairing == null) {
             Log.i(TAG, "not starting: kill switch on or not paired")
             stopSelf()
             return
         }
+        app.deviceKey // load the Keystore key before taking the slot's lock
+        if (!slot.open()) stopSelf()
+    }
+
+    private fun makeLink(worker: ExecutorScheduler): HubLink {
         val key = app.deviceKey
-        val next = HubLink(
-            app.store, key.signer, key.path, app.guardian, OkHttpSockets(), scheduler!!, Clock.SYSTEM,
-            AndroidDeviceStatus(this), app.appVersion,
+        return HubLink(
+            app.store, key.signer, key.path, app.guardian, OkHttpSockets(), worker, Clock.SYSTEM,
+            AndroidDeviceStatus(this), app.appVersion, app.approvals, app.notifications, app.audit,
             log = { Log.i(TAG, it) },
             onState = { state ->
                 app.linkState.value = state
                 if (state != LinkState.STOPPED) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state))
             },
         )
-        link = next
-        if (!next.start()) stopSelf()
     }
 
     override fun onDestroy() {
-        link?.stop()
-        link = null
+        slot?.close() // waits for a start in progress, then stops that link
+        slot = null
         scheduler?.shutdown()
         scheduler = null
         app.linkState.value = LinkState.STOPPED

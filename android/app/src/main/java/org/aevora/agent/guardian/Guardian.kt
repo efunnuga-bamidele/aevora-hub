@@ -27,8 +27,11 @@ enum class Decision(val id: String) {
  * `taxonomy.json`), applying the same checks in the same order as the Python reference
  * `aevora_shared.guardian.decide`: the floors first (no preset can lift them), then the preset
  * rule, then the tier floor, then the caps for messages and the ChatGPT hand-off.
+ *
+ * [picklist] returns the package names the owner marked as banking or payment apps on this
+ * device; they count as sensitive apps everywhere, on top of the taxonomy heuristic.
  */
-class Guardian(taxonomyJson: String) {
+class Guardian(taxonomyJson: String, private val picklist: () -> Set<String> = { emptySet() }) {
     private class Rule(val allowMaxTier: Int, val allow: Set<String>, val ask: Set<String>, val otherwise: Decision)
 
     private val taxonomy: JsonObject = Json.parseToJsonElement(taxonomyJson).jsonObject
@@ -108,10 +111,16 @@ class Guardian(taxonomyJson: String) {
         credential = compile(secret.getValue("credential").jsonObject)
     }
 
+    /** SEND, POST, SHARE, CALL: the floor's `never_allow`; always a card, showing the exact text. */
+    val messageCategories: Set<String> get() = neverAllow
+
     fun tier(category: String): Int = tiers[category] ?: throw IllegalArgumentException("unknown category: $category")
 
-    /** Banking, wallet, password and authenticator apps (package/app id or display name). */
-    fun isSensitiveApp(appId: String, name: String = ""): Boolean {
+    /** Banking, wallet, password and authenticator apps: the taxonomy heuristic or the owner's picklist. */
+    fun isSensitiveApp(appId: String, name: String = ""): Boolean = matchesHeuristic(appId, name) || appId in picklist()
+
+    /** The taxonomy heuristic alone (package/app id or display name), without the picklist. */
+    fun matchesHeuristic(appId: String, name: String = ""): Boolean {
         val id = appId.removeSuffix(".desktop")
         return id in sensitiveAppIds || securitySettings.matcher(id).lookingAt() ||
             sensitiveAppName.matcher(id).find() || sensitiveAppName.matcher(name).find()

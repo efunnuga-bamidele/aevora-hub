@@ -1,5 +1,11 @@
 package org.aevora.agent.link
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+
 /** What pairing stored: the Hub to dial, the Hub key to trust, and our id there. */
 data class HubPairing(val hubUrl: String, val hubPubkey: String, val deviceId: String)
 
@@ -34,6 +40,28 @@ class AgentStore(private val kv: KeyValueStore) {
         @Synchronized get() = kv.getString(PRESET)
         @Synchronized set(value) = if (value == null) kv.remove(listOf(PRESET)) else kv.putString(PRESET, value)
 
+    @Volatile
+    private var picklistCache: Set<String>? = null
+
+    /**
+     * Package names the owner ticked as banking or payment apps on this device. Guardian treats
+     * them as sensitive apps, on top of the taxonomy heuristic. Kept across unpairing.
+     */
+    var picklist: Set<String>
+        @Synchronized get() = picklistCache ?: (
+            kv.getString(PICKLIST)?.let { text -> Json.parseToJsonElement(text).jsonArray.map { it.jsonPrimitive.content }.toSet() }
+                ?: emptySet()
+            ).also { picklistCache = it }
+        @Synchronized set(value) {
+            kv.putString(PICKLIST, JsonArray(value.sorted().map { JsonPrimitive(it) }).toString())
+            picklistCache = value.toSet()
+        }
+
+    /** True once the owner has been through the banking-apps screen. */
+    var picklistSeen: Boolean
+        @Synchronized get() = kv.getBoolean(PICKLIST_SEEN) ?: false
+        @Synchronized set(value) = kv.putBoolean(PICKLIST_SEEN, value)
+
     /** The next Heartbeat seq, persisted before it is used so a restart never repeats one. */
     @Synchronized
     fun nextSeq(): Long {
@@ -49,5 +77,7 @@ class AgentStore(private val kv: KeyValueStore) {
         const val KILL = "kill"
         const val PRESET = "preset"
         const val SEQ = "heartbeat_seq"
+        const val PICKLIST = "sensitive_app_picklist"
+        const val PICKLIST_SEEN = "sensitive_app_picklist_seen"
     }
 }
