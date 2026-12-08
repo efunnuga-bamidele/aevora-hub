@@ -35,8 +35,9 @@ git clone https://github.com/efunnuga-bamidele/aevora-hub.git ~/aevora-hub
 ~/aevora-hub/laptop/install-laptop.sh
 ```
 
-On the Hub admin page choose the name `laptop`, show the pairing code, and paste the line of JSON
-under the QR code when the installer asks. The installer is user-level only: a venv in
+On the Hub host run `aevora-hub pair laptop --kind laptop` (in Termux on the tablet) and paste
+the line of JSON it prints under the QR code when the installer asks. Get the line to the laptop
+privately (Taildrop, say); it works once, within 10 minutes. The installer is user-level only: a venv in
 `~/.local/share/aevora-hub-laptop/venv`, config in `~/.config/aevora-hub-laptop/config.toml`, a
 systemd user unit `aevora-hub-laptop.service`. It does not change the system image and does not
 need root. Keep the checkout where it is (the venv uses it); run the installer again after

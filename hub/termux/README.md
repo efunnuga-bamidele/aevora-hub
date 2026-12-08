@@ -47,7 +47,14 @@ sv down aevora-hub                   # stop until the next boot
 sv-disable aevora-hub                # stop and do not start at boot
 tail -f ~/.local/state/aevora-hub/sv/current
 aevora-hub status                    # switched on or off (the Hub's own kill switch)
+aevora-hub pair phone                # one-time pairing code (QR + text line) for a device
+aevora-hub pair tablet --local       # ... for the Agent on this Hub device (127.0.0.1)
+aevora-hub pair phone --replace      # a new device under a name already paired
 ```
+
+Pairing codes come only from `aevora-hub pair` in Termux: the admin page is read-only, and no
+port gives out a code (any Android app can reach the Hub's loopback ports). A code works once,
+within 10 minutes, for the name given. See step 9 of `docs/SETUP-HUB.md`.
 
 Without termux-services: `bash ~/aevora-hub/hub/termux/aevora-hub-boot.sh stop-loop` (or
 `start-loop`), log in `~/.local/state/aevora-hub/hub.log`.

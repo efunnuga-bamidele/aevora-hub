@@ -72,7 +72,7 @@ Your Hub addresses will be:
 
 - `https://aevora-hub.<tailnet>/mcp`: Claude's connector (public, through Funnel)
 - `wss://aevora-hub.<tailnet>:8711`: devices link here (your tailnet only)
-- `https://aevora-hub.<tailnet>:8712`: admin page (your tailnet only)
+- `https://aevora-hub.<tailnet>:8712`: admin page, read-only status (your tailnet only)
 
 ## 4. Create the GitHub sign-in app
 
@@ -116,8 +116,12 @@ bash ~/aevora-hub/hub/termux/install-hub-termux.sh
    nano ~/.config/aevora-hub/config.toml
    ```
 
-   Change `example-tailnet.ts.net` to your tailnet name in the three addresses, and
-   `your-github-login` to your GitHub login. Save with Ctrl+O, Enter, then Ctrl+X. (The Ctrl
+   Change `example-tailnet.ts.net` to your tailnet name in the three addresses,
+   `your-github-login` to your GitHub login, and `0` in `allowed_github_ids` to your GitHub
+   user **id**. The id is the number GitHub shows at
+   `https://api.github.com/users/<your-login>` (the `"id"` line). Sign-in is checked against
+   the id only, because a login can be renamed and then taken by someone else; the login is
+   just a label in the log. Save with Ctrl+O, Enter, then Ctrl+X. (The Ctrl
    key is on Termux's extra-keys row.)
 
 2. Open the secrets file:
@@ -181,31 +185,55 @@ Never publish 8711 or 8712 with Funnel.
 
 1. In Claude: **Settings → Connectors → Add custom connector**.
 2. Name: `Aevora Hub`. URL: `https://aevora-hub.<tailnet>/mcp`
-3. Press **Connect**. GitHub asks you to sign in and approve **Aevora Hub**. Only the login in
-   `allowed_github_logins` is let in.
+3. Press **Connect**. GitHub asks you to sign in and approve **Aevora Hub**. Only the GitHub
+   account whose id is in `allowed_github_ids` is let in. The Hub accepts only Claude's
+   connector callback (`allowed_client_redirect_uris`, default
+   `https://claude.ai/api/mcp/auth_callback`), so other apps cannot register with it.
 4. In a chat, ask Claude to "list my Aevora devices". The list is empty until step 9.
 
 ## 9. Pair your devices
 
-The admin page shows a one-time pairing code, valid for 10 minutes:
+Pairing codes come only from the Hub device's own Termux. No web page or port gives one out,
+because on Android any app can reach the Hub's ports on 127.0.0.1. Each code works once, within
+10 minutes, and only for the name you give it.
 
-- On a device in your tailnet (with the Tailscale app connected), open
-  `https://aevora-hub.<tailnet>:8712`.
-- On the Hub device itself, open `http://127.0.0.1:8712` in the browser.
+In Termux on the Hub device:
 
-**Phone or tablet:** On the admin page, type the name (`phone` or `tablet`) and press **Show
-pairing code**. In the Aevora Agent app on that device, scan the QR code. If the page shows
-only a line of text and no QR, copy that line and paste it into the Agent instead. The
-device needs the official Tailscale app connected, so it can reach `wss://aevora-hub.<tailnet>:8711`.
+```sh
+aevora-hub pair phone              # a device in your tailnet (the phone, or another tablet)
+aevora-hub pair laptop --kind laptop
+aevora-hub pair tablet --local     # the Aevora Agent on this same Hub device
+```
 
-**Laptop:** Follow [`laptop/README.md`](../laptop/README.md). On the admin page, choose the name
-`laptop`, show the code, and paste the line of text when `install-laptop.sh` asks for it. The
-laptop needs Tailscale connected.
+Each prints a QR code and, under it, one line of text (the same thing).
 
-**The Hub device's own Aevora Agent (not supported yet):** TailSocks does not use Android's
-VPN slot, so apps on the Hub device cannot reach the tailnet address `wss://aevora-hub...:8711`.
-Linking the Hub device's own Agent needs a small change, which is still to be built. Until then,
-pair the *other* Android device and the laptop.
+**Phone or tablet:** in the Aevora Agent app on that device, scan the QR code from the Termux
+screen. If it does not scan, long-press the line of text in Termux, copy it, and paste it into the
+Agent. The device needs the official Tailscale app connected, so it can reach
+`wss://aevora-hub.<tailnet>:8711`.
+
+**Laptop:** Follow [`laptop/README.md`](../laptop/README.md). When `install-laptop.sh` asks for
+the pairing line, copy the line from Termux and get it to the laptop privately, for example with
+Taildrop (Termux: `termux-clipboard-set`, or long-press → Copy, then Share → Tailscale). It works
+once and only for 10 minutes. The laptop needs Tailscale connected.
+
+**The Hub device's own Aevora Agent:** TailSocks does not use Android's VPN slot, so apps on the
+Hub device cannot reach the tailnet address. `--local` gives a code that dials
+`ws://127.0.0.1:8711` instead. Copy the line in Termux and paste it into the Agent on the same
+device.
+
+**Pairing again under a name that is already used** (a new phone, say) is refused unless you add
+`--replace`:
+
+```sh
+aevora-hub pair phone --replace
+```
+
+The old phone keeps working until the new one finishes pairing; then the old key is dropped.
+
+The admin page (`https://aevora-hub.<tailnet>:8712`, or `http://127.0.0.1:8712` on the Hub
+device) is read-only: it shows the paired devices, whether each is online, whether the Hub is
+switched off, and any Full control grant. It cannot pair or change anything.
 
 ## Moving the Hub
 
