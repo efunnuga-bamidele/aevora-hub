@@ -1,0 +1,13 @@
+# Secret scan settings. Default rules stay on; only public test material is allowed.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "RFC 8032 Ed25519 TEST 1 vector (public) and fake secrets used to test the secret-text floor"
+paths = [
+  '''shared/tests/fixtures/parity\.json''',
+  '''tools/gen_parity_fixtures\.py''',
+]
+regexes = [
+  '''9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60''',
+]
