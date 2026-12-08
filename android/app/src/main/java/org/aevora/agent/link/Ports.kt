@@ -39,6 +39,9 @@ interface SocketListener {
 interface LinkSocket {
     /** Queues [text]; false if the socket is already closing. */
     fun send(text: String): Boolean
+
+    /** Blocks at most [timeoutMs] until everything queued has been written; true if it was. */
+    fun awaitWritten(timeoutMs: Long): Boolean
     fun close()
 }
 

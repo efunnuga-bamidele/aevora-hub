@@ -53,14 +53,29 @@ class FakeSocket(val url: String, val listener: SocketListener) : LinkSocket {
     val sent = mutableListOf<String>()
     var closed = false
 
+    /** Writes never finish: [awaitWritten] sleeps its whole timeout and returns false. */
+    var stalled = false
+
+    /** "send", "await" and "close", in the order they happened. */
+    val events = mutableListOf<String>()
+
     override fun send(text: String): Boolean {
         if (closed) return false
         sent += text
+        events += "send"
         return true
+    }
+
+    override fun awaitWritten(timeoutMs: Long): Boolean {
+        events += "await"
+        if (!stalled) return true
+        Thread.sleep(timeoutMs)
+        return false
     }
 
     override fun close() {
         closed = true
+        events += "close"
     }
 
     fun frames(): List<Envelope> = sent.map { Envelope.parse(it) }

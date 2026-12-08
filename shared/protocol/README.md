@@ -138,7 +138,10 @@ setting (default 10; Claude cannot change it). The Hub refuses a grant whose `si
 `device` does not match, whose `issued_at` is more than 60 s off its clock, or whose `expires_at`
 is past or more than 4 h after `issued_at`; it re-verifies `sig` every time the grant is used. A
 grant ends at `expires_at`, when the device reports `kill`, when the granting device's link drops
-or it sends no Heartbeat for 90 s, and when the Hub is switched off, revoked or exported.
+or it sends no Heartbeat for 90 s, and when the Hub is switched off, revoked or exported. On a kill
+with its link open, the Android device sends one last signed Heartbeat with `kill: true` (next
+`seq`, current `issued_at`), waits at most 1 s for it to be written, then closes the link and does
+not reconnect while killed; with no link open it sends nothing, and the drop or 90 s rule applies.
 
 **Full control is advisory on the Hub's side.** It is executed by Claude in Chrome on the laptop;
 the slot gate (`chatgpt_fullcontrol_claim`) is something Claude is instructed to use, and the Hub

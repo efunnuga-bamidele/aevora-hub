@@ -56,7 +56,9 @@ class ExecutorScheduler(
  * tools answer "pick your banking apps first" until the owner has seen the banking-apps picklist. Every request that reaches Guardian gets one
  * generic [audit] row. The kill switch ([kill], or `store.kill` set elsewhere) closes everything,
  * voids cards and grants, and keeps it closed; an approved action still in flight checks it again
- * right before it acts and stops.
+ * right before it acts and stops. A [stop] with the kill switch on and the link connected first
+ * sends one last signed Heartbeat with kill=true and waits at most [KILL_REPORT_MS] for it to be
+ * written, so the Hub learns of the kill at once.
  *
  * Every callback carries the connection generation it belongs to; [stop] bumps it, so a late
  * callback from a closed socket or a cancelled timer does nothing.
@@ -110,7 +112,11 @@ class HubLink(
         return running
     }
 
-    /** The kill switch: persist kill=true, close the socket, void everything pending and end a Full control grant. */
+    /**
+     * The kill switch: persist kill=true, report it to the Hub and close the socket ([stop]; this
+     * can block the caller for up to [KILL_REPORT_MS], so the app goes through [KillSwitch]), void
+     * everything pending and end a Full control grant.
+     */
     @Synchronized
     fun kill() {
         store.kill = true
@@ -135,9 +141,13 @@ class HubLink(
         return open.send(Envelope(EnvelopeType.HANDOFF_REPLY, signed).encode())
     }
 
-    /** Closes the socket and voids timers, in-flight callbacks, approval cards and grants. */
+    /**
+     * Closes the socket and voids timers, in-flight callbacks, approval cards and grants. With the
+     * kill switch on and the link connected, it first reports the kill ([reportKill]).
+     */
     @Synchronized
     fun stop() {
+        reportKill()
         running = false
         generation++
         heartbeatTimer?.cancel()
@@ -148,6 +158,17 @@ class HubLink(
         socket = null
         setState(LinkState.STOPPED)
         approvals.voidAll()
+    }
+
+    /**
+     * One last device-signed Heartbeat with kill=true (next seq, current issued_at) on the open
+     * connection, given at most [KILL_REPORT_MS] to be written before the socket closes. Nothing
+     * when the kill switch is off or the link is not connected.
+     */
+    private fun reportKill() {
+        if (!store.kill || state != LinkState.CONNECTED) return
+        val open = socket ?: return
+        if (sendHeartbeat()) open.awaitWritten(KILL_REPORT_MS)
     }
 
     private fun setState(next: LinkState) {
@@ -231,12 +252,13 @@ class HubLink(
 
     private fun preset(): String = store.preset?.takeIf { it in guardian.presetIds } ?: guardian.defaultPreset
 
-    private fun sendHeartbeat() {
-        val pairing = store.pairing ?: return
+    /** Sends a signed Heartbeat on the current connection; true if it was queued. */
+    private fun sendHeartbeat(): Boolean {
+        val pairing = store.pairing ?: return false
         val hb = Heartbeat(
             pairing.deviceId, clock.now(), store.nextSeq(), status.battery(), preset(), store.kill, appVersion,
         )
-        socket?.send(Envelope(EnvelopeType.HEARTBEAT, Signing.sign(hb.toJson(), SignedKind.Heartbeat, signer)).encode())
+        return socket?.send(Envelope(EnvelopeType.HEARTBEAT, Signing.sign(hb.toJson(), SignedKind.Heartbeat, signer)).encode()) ?: false
     }
 
     /** The signed ActionResult for one ActionRequest, or null when it is dropped unanswered. */
@@ -372,6 +394,9 @@ class HubLink(
 
     companion object {
         const val HEARTBEAT_MS = 30_000L
+
+        /** How long a kill waits for its kill=true Heartbeat to be written before closing. */
+        const val KILL_REPORT_MS = 1_000L
         const val DEVICE_STATUS = "device_status"
 
         /** The tools this version can run; any other tool is refused before a card is shown. */

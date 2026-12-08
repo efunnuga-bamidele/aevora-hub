@@ -58,8 +58,9 @@ data class BringBackView(val preview: List<String>, val moreLines: Int, val char
  *
  * `fullcontrol_grant`: after the special card is approved, answers with a FullControlGrant signed
  * by the device key, for the requested scope (at most [FullControlCard.MAX_GRANT_S]) and the
- * device's own daily limit. The kill switch ends it here ([endGrant]); the Hub ends its copy on the
- * kill heartbeat.
+ * device's own daily limit. The kill switch ends it here at once ([endGrant]); if the link is
+ * connected, the link then sends a signed Heartbeat with kill=true before closing, and the Hub ends
+ * its copy on receiving it. Otherwise the Hub ends it when the link drops or goes quiet.
  */
 class ChatGptHandoff(
     private val store: AgentStore,
