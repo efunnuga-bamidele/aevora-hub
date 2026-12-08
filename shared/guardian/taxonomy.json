@@ -217,7 +217,7 @@
   ],
   "default_preset": "assistant",
   "floors": {
-    "order": "always_block, sensitive_app, secret_args, preset rule, never_allow, ask_unless_handoff_grant",
+    "order": "always_block, sensitive_app, secret_args, preset rule, ask_at_or_above_tier, never_allow, ask_unless_handoff_grant",
     "always_block": [
       "purchase",
       "change_setting",
@@ -227,6 +227,9 @@
       "compute"
     ],
     "secret_args_block": true,
+    "ask_at_or_above_tier": 3,
+    "ask_at_or_above_tier_reason": "Actions others can see are always reviewed.",
+    "ask_at_or_above_tier_note": "Lowers allow to ask_first for any category at or above this tier, after the preset rule. The one exception is ai_handoff with an active Full-control grant: the grant is the explicit on-device approval, so ask_unless_handoff_grant (applied after this floor) still returns allow.",
     "never_allow": [
       "send",
       "post",
@@ -268,6 +271,15 @@
     }
   },
   "secret_text": {
+    "destination_args": {
+      "phone.sms": [
+        "number"
+      ],
+      "phone.call": [
+        "number"
+      ]
+    },
+    "destination_args_note": "Argument keys holding a phone number being texted or called: a destination, not a secret. 13-15 digit international numbers pass the card Luhn check about one time in ten. Other arguments (the message text) are still checked.",
     "card_shape": {
       "pattern": "(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)",
       "ignore_case": false

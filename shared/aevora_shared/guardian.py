@@ -1,7 +1,7 @@
 """Reference Guardian policy, read entirely from shared/guardian/taxonomy.json.
 
-decide() applies the floors first (no preset can lift them), then the preset rule, then the caps
-for messages and the ChatGPT hand-off. Categories, tiers, presets, floors, the sensitive-app list
+decide() applies the floors first (no preset can lift them), then the preset rule, then the tier
+floor, then the caps for messages and the ChatGPT hand-off. Categories, tiers, presets, floors, the sensitive-app list
 and the secret-text patterns all live in the JSON, so the Kotlin Guardian can load the same file.
 """
 import json
@@ -17,6 +17,7 @@ PRESETS = {p["id"]: p for p in TAXONOMY["presets"]}
 DEFAULT_PRESET = TAXONOMY["default_preset"]
 FLOORS = TAXONOMY["floors"]
 TOOLS = TAXONOMY["tools"]
+DESTINATION_ARGS = {t: frozenset(keys) for t, keys in TAXONOMY["secret_text"]["destination_args"].items()}
 
 
 def _compile(spec):
@@ -85,7 +86,15 @@ def preset_decision(category, preset):
     return rule["otherwise"]
 
 
-def decide(category, preset, *, foreground_app="", args=None, handoff_grant=False):
+def _floor_args(args, tool):
+    """args without the destination keys of tool (a number being texted is not a secret)."""
+    skip = DESTINATION_ARGS.get(tool, ())
+    if not skip or not isinstance(args, dict):
+        return args
+    return {k: v for k, v in args.items() if k not in skip}
+
+
+def decide(category, preset, *, foreground_app="", args=None, handoff_grant=False, tool=""):
     """Return "allow", "ask_first" or "block" for one action."""
     if category not in CATEGORIES:
         raise ValueError(f"unknown category: {category!r}")
@@ -96,11 +105,13 @@ def decide(category, preset, *, foreground_app="", args=None, handoff_grant=Fals
     if (foreground_app and is_sensitive_app(foreground_app)
             and category not in FLOORS["sensitive_app_block_except"]):
         return BLOCK
-    if FLOORS["secret_args_block"] and any(looks_secret(s) for s in _strings(args)):
+    if FLOORS["secret_args_block"] and any(looks_secret(s) for s in _strings(_floor_args(args, tool))):
         return BLOCK
     decision = preset_decision(category, preset)
     if decision == BLOCK:
         return BLOCK
+    if decision == ALLOW and tier(category) >= FLOORS["ask_at_or_above_tier"]:
+        decision = ASK_FIRST  # ai_handoff with a grant is lifted again just below
     if category in FLOORS["never_allow"]:
         return ASK_FIRST
     if category in FLOORS["ask_unless_handoff_grant"]:

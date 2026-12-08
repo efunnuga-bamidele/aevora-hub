@@ -125,7 +125,8 @@ def test_secret_text_blocks(permissive, text):
 @pytest.mark.parametrize("text", ["see you at 5", "card 4111 1111 1111 1112", "pin the tab"])
 def test_ordinary_text_not_secret(text):
     assert not g.looks_secret(text)
-    assert g.decide("type_text", "operator", args={"text": text}) == "allow"
+    # not blocked as a secret; the tier-3 floor still makes operator ask
+    assert g.decide("type_text", "operator", args={"text": text}) == "ask_first"
 
 
 def test_no_disk_category():
@@ -150,3 +151,49 @@ def test_unknown_category_or_preset_refused():
         g.decide("format_disk", "assistant")
     with pytest.raises(ValueError):
         g.decide("compute", "yolo")
+
+
+@pytest.mark.parametrize("category", ["tap", "type_text"])
+def test_tier3_floor_lowers_operator_allow_to_ask_first(category):
+    assert g.preset_decision(category, "operator") == "allow"
+    assert g.decide(category, "operator") == "ask_first"
+
+
+def test_tier2_still_allowed_under_autopilot():
+    assert g.decide("create_event", "autopilot") == "allow"
+
+
+def test_tier3_floor_data_matches_echo():
+    assert g.FLOORS["ask_at_or_above_tier"] == 3
+
+
+def test_ai_handoff_grant_is_exempt_from_tier_floor():
+    assert g.tier("ai_handoff") >= g.FLOORS["ask_at_or_above_tier"]
+    assert g.decide("ai_handoff", "operator", handoff_grant=True) == "allow"
+    assert g.decide("ai_handoff", "operator") == "ask_first"
+
+
+def _luhn_phone():
+    for n in range(10 ** 8, 10 ** 8 + 1000):
+        number = f"+234{n}0"[:14]  # +234 and 9 digits: 13 digits
+        for last in range(10):
+            candidate = number[:-1] + str(last)
+            if g._luhn(candidate[1:]):
+                return candidate
+    raise AssertionError("no Luhn-valid number found")
+
+
+def test_destination_number_is_not_a_secret_for_phone_tools():
+    number = _luhn_phone()
+    assert len(number) == 14 and g.looks_secret(number)
+    args = {"number": number, "text": "on my way"}
+    assert g.decide("send", "assistant", args=args, tool="phone.sms") == "ask_first"
+    assert g.decide("send", "assistant", args=args, tool="") == "block"
+    assert g.decide("call", "assistant", args={"number": number}, tool="phone.call") == "ask_first"
+
+
+def test_card_number_in_text_still_blocked_for_phone_tools():
+    number = _luhn_phone()
+    card = "4111 1111 1111 1111"
+    args = {"number": number, "text": f"my card is {card}"}
+    assert g.decide("send", "assistant", args=args, tool="phone.sms") == "block"
