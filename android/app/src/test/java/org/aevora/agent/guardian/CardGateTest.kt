@@ -80,6 +80,17 @@ class CardGateTest {
     }
 
     @Test
+    fun obscuredPressApprovesNothingAndSaysWhy() {
+        gate.shown("req-a")
+        now += 2_000
+        assertTrue(gate.down())
+        assertEquals("Something is covering this card. Close floating windows and try again.", gate.obscured())
+        assertNull(gate.up())
+        assertTrue(gate.down()) // a clear press afterwards still works
+        assertEquals("req-a", gate.up())
+    }
+
+    @Test
     fun noCardMeansNothingToApprove() {
         assertFalse(gate.down())
         assertNull(gate.up())

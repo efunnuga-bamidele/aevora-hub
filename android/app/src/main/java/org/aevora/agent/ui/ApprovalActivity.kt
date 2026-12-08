@@ -179,16 +179,24 @@ class ApprovalActivity : ComponentActivity() {
         Thread { app.approvals.deny(requestId, Approvals.NO_SCREEN_LOCK) }.start()
     }
 
-    /** Approve's touches: obscured ones never count; see [ApproveGate] for the rest. */
+    /**
+     * Approve's touches: obscured ones never count, and say what is in the way (the button drops
+     * fully obscured touches itself, see [onApproveFiltered]); see [ApproveGate] for the rest.
+     */
     private fun onApproveTouch(event: MotionEvent) {
         val obscured = (event.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)) != 0
         val open = mode() == CardMode.OPEN
         gate.shown(app.approvalNotifier.card.value?.requestId?.takeIf { open })
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> if (obscured) gate.cancel() else gate.down()
-            MotionEvent.ACTION_UP -> if (obscured) gate.cancel() else gate.up()?.let { approve(it) }
+            MotionEvent.ACTION_DOWN -> if (obscured) message = gate.obscured() else gate.down()
+            MotionEvent.ACTION_UP -> if (obscured) message = gate.obscured() else gate.up()?.let { approve(it) }
             MotionEvent.ACTION_CANCEL -> gate.cancel()
         }
+    }
+
+    /** A touch the button dropped for being obscured (filterTouchesWhenObscured): nothing is approved. */
+    private fun onApproveFiltered(event: MotionEvent) {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) message = gate.obscured()
     }
 
     /** Answers off the main thread (the action may run straight after an approval). */
@@ -239,7 +247,10 @@ class ApprovalActivity : ComponentActivity() {
                 val live = waitMs == 0L
                 AndroidView(
                     factory = { context ->
-                        ViewButton(context).apply {
+                        object : ViewButton(context) {
+                            override fun onFilterTouchEventForSecurity(event: MotionEvent): Boolean =
+                                super.onFilterTouchEventForSecurity(event).also { if (!it) onApproveFiltered(event) }
+                        }.apply {
                             filterTouchesWhenObscured = true
                             setOnTouchListener { view, event ->
                                 onApproveTouch(event)

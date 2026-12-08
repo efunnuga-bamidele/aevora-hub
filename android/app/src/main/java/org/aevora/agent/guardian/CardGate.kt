@@ -73,14 +73,26 @@ class ApproveGate(private val nowMs: () -> Long) {
         return id.takeIf { it == shownId && armed() }
     }
 
-    /** ACTION_CANCEL, or a touch Android flagged as obscured by another window. */
+    /** ACTION_CANCEL. */
     @Synchronized
     fun cancel() {
         pressedId = null
     }
 
+    /**
+     * A press Android flagged as obscured by another window (an OEM floating ball or edge handle):
+     * it approves nothing, and the card says why ([OBSCURED_MESSAGE]). Deny is not affected.
+     */
+    @Synchronized
+    fun obscured(): String {
+        pressedId = null
+        return OBSCURED_MESSAGE
+    }
+
     companion object {
         /** How long Approve stays greyed out after a card's details appear. */
         const val ARM_MS = 1_500L
+
+        const val OBSCURED_MESSAGE = "Something is covering this card. Close floating windows and try again."
     }
 }
