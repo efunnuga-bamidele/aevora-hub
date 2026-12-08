@@ -17,6 +17,10 @@ class Clock:
         return self.now
 
 
+class HubRefused(Exception):
+    """The device abandons pairing: the PairAccept is not for this device."""
+
+
 class FakeDevice:
     """Stands in for the Android Agent: its own key, pairing, heartbeats, signed results."""
 
@@ -26,6 +30,7 @@ class FakeDevice:
         self.guard = p.ReplayGuard()
         self.device_id = None
         self.ws = None
+        self.seq = 0
 
     async def __aenter__(self):
         self.ws = await connect(self.payload["hub_url"])
@@ -44,12 +49,18 @@ class FakeDevice:
         await self.ws.send(p.envelope("pair_request", req))
         kind, msg = await self.recv()
         if kind == "pair_accept":
-            assert p.verify(msg, "PairAccept", self.payload["hub_pubkey"])
+            if not p.verify(msg, "PairAccept", self.payload["hub_pubkey"]):
+                raise HubRefused("bad hub signature")
+            if msg["device_pubkey"] != p.public_b64(self.key):
+                raise HubRefused("PairAccept names a different device key")
             self.device_id = msg["device_id"]
         return kind, msg
 
-    async def heartbeat(self, battery=77):
-        hb = p.sign({"device": self.device_id, "battery": battery, "preset": "assistant",
+    async def heartbeat(self, battery=77, *, seq=None, issued_at=None):
+        if seq is None:
+            seq, self.seq = self.seq, self.seq + 1
+        hb = p.sign({"device": self.device_id, "issued_at": int(issued_at or time.time()),
+                     "seq": seq, "battery": battery, "preset": "assistant",
                      "kill": False, "app_version": "0.1.0-test"}, "Heartbeat", self.key)
         await self.ws.send(p.envelope("heartbeat", hb))
 
@@ -177,3 +188,70 @@ async def test_hub_key_persists(tmp_path):
     second = FakeHub(tmp_path, log=lambda *a: None)
     assert p.public_b64(first.key) == p.public_b64(second.key)
     assert (tmp_path / "hub_ed25519.b64").stat().st_mode & 0o077 == 0
+
+
+async def test_pair_accept_echoes_stored_key_and_name(hub):
+    async with FakeDevice(hub.new_pairing()) as device:
+        kind, msg = await device.pair()
+    assert kind == "pair_accept"
+    assert msg["device_pubkey"] == p.public_b64(device.key) and msg["device_name"] == "POCO X7"
+
+
+async def test_pair_accept_with_other_pubkey_refused_by_device(hub, monkeypatch):
+    other = p.public_b64(p.generate_key())
+
+    def swapped(device_id):
+        info = hub.devices[device_id]
+        return p.sign({"device_id": device_id, "device_pubkey": other,
+                       "device_name": info["name"]}, "PairAccept", hub.key)
+
+    monkeypatch.setattr(hub, "_pair_accept", swapped)
+    async with FakeDevice(hub.new_pairing()) as device:
+        with pytest.raises(HubRefused, match="different device key"):
+            await device.pair()
+
+
+async def _paired(hub):
+    payload = hub.new_pairing()
+    async with FakeDevice(payload) as device:
+        await device.pair()
+    return payload, device
+
+
+async def test_heartbeat_replay_refused(hub):
+    payload, device = await _paired(hub)
+    async with connect(payload["hub_url"]) as ws:
+        device.ws = ws
+        await device.heartbeat(seq=5)
+        await wait_for(lambda: hub.last_seq.get(device.device_id) == 5)
+    async with connect(payload["hub_url"]) as ws:
+        device.ws = ws
+        await device.heartbeat(seq=5)  # the same signed bytes again would be refused alike
+        assert await device.recv() == ("error", {"reason": "heartbeat replayed"})
+    async with connect(payload["hub_url"]) as ws:
+        device.ws = ws
+        await device.heartbeat(seq=4)
+        assert await device.recv() == ("error", {"reason": "heartbeat replayed"})
+    assert hub.last_seq[device.device_id] == 5
+
+
+async def test_stale_and_future_heartbeat_refused(hub):
+    payload, device = await _paired(hub)
+    now = int(hub.clock())
+    for issued_at in (now - 62, now + 62):
+        async with connect(payload["hub_url"]) as ws:
+            device.ws = ws
+            await device.heartbeat(issued_at=issued_at)
+            assert await device.recv() == ("error", {"reason": "heartbeat out of time window"})
+    assert device.device_id not in hub.last_seq
+
+
+async def test_fresh_higher_seq_accepted(hub):
+    payload, device = await _paired(hub)
+    hub.clock.now = float(int(hub.clock.now))  # whole seconds: the 60 s edge is inclusive
+    async with connect(payload["hub_url"]) as ws:
+        device.ws = ws
+        await device.heartbeat(seq=1, issued_at=int(hub.clock()) - 60)
+        await wait_for(lambda: hub.last_seq.get(device.device_id) == 1)
+        await device.heartbeat(seq=2, issued_at=int(hub.clock()) + 60)
+        await wait_for(lambda: hub.last_seq.get(device.device_id) == 2)

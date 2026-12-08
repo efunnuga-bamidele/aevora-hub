@@ -60,6 +60,19 @@ Canonical bytes (UTF-8; `á` is `c3 a1`):
 wEDRQw6hbSzwIc9lT25Atzb0whnDOcYGO_sKDZ7bfy2p6R7R4TNsCQJ7Oqke5FOShcVv1F66DnENMaNltqyaCw
 ```
 
+## Heartbeat freshness
+
+Heartbeat carries `issued_at` (Unix seconds) and `seq` (integer >= 0), both signed. The Hub keeps
+the last accepted `seq` per paired device and refuses a Heartbeat whose `seq` is not above it, or
+whose `issued_at` is more than 60 s from the Hub clock in either direction. A device must send a
+higher `seq` each time (it may restart from a persisted counter, never from a lower one).
+
+## Pairing binding
+
+PairAccept is `{device_id, device_pubkey, device_name, hub_sig}`; the last two echo what the Hub
+stored from the PairRequest. The device checks `hub_sig` against the Hub key from the QR and that
+`device_pubkey` equals its own public key, and abandons pairing otherwise.
+
 ## Socket frames
 
 Every frame is an Envelope `{"type": ..., "msg": {...}}`; `type` is one of `pair_request`,

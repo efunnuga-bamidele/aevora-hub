@@ -64,9 +64,10 @@ SAMPLES = {
     "ActionRequest": request(),
     "ActionResult": {"id": "req-0001-test", "status": "done", "result": {"ok": True},
                      "audit_ref": "a-1"},
-    "Heartbeat": {"device": "dev-test", "battery": 80, "preset": "assistant", "kill": False,
+    "Heartbeat": {"device": "dev-test", "issued_at": 1_765_152_000, "seq": 0, "battery": 80, "preset": "assistant", "kill": False,
                   "app_version": "0.1.0"},
-    "PairAccept": {"device_id": "dev-test"},
+    "PairAccept": {"device_id": "dev-test", "device_name": "POCO X7",
+                   "device_pubkey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"},
 }
 
 

@@ -70,12 +70,14 @@
       }
     },
     "Heartbeat": {
-      "description": "Device to Hub. The first Heartbeat on a connection identifies the device.",
+      "description": "Device to Hub. The first Heartbeat on a connection identifies the device. The Hub refuses one whose seq is not above the last accepted, or whose issued_at is more than 60 s from its clock.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["device", "battery", "preset", "kill", "app_version", "sig"],
+      "required": ["device", "issued_at", "seq", "battery", "preset", "kill", "app_version", "sig"],
       "properties": {
         "device": { "$ref": "#/$defs/deviceId" },
+        "issued_at": { "$ref": "#/$defs/unixSeconds" },
+        "seq": { "description": "Strictly increasing per device; the Hub refuses a seq it has already seen.", "type": "integer", "minimum": 0 },
         "battery": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
         "preset": { "$ref": "#/$defs/preset" },
         "kill": { "type": "boolean" },
@@ -112,12 +114,14 @@
       }
     },
     "PairAccept": {
-      "description": "Hub to device, signed with the key in the PairingPayload.",
+      "description": "Hub to device, signed with the key in the PairingPayload. device_pubkey and device_name echo what the Hub stored; the device must refuse unless device_pubkey is its own key.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["device_id", "hub_sig"],
+      "required": ["device_id", "device_pubkey", "device_name", "hub_sig"],
       "properties": {
         "device_id": { "$ref": "#/$defs/deviceId" },
+        "device_pubkey": { "$ref": "#/$defs/b64key" },
+        "device_name": { "type": "string", "minLength": 1, "maxLength": 64 },
         "hub_sig": { "$ref": "#/$defs/b64sig" }
       }
     },

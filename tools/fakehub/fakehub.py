@@ -33,6 +33,7 @@ from aevora_shared import guardian  # noqa: E402
 from aevora_shared import protocol as p  # noqa: E402
 
 PAIRING_SECONDS = 600
+HEARTBEAT_SKEW = 60  # seconds a Heartbeat's issued_at may differ from the Hub clock
 
 
 class FakeHub:
@@ -46,6 +47,7 @@ class FakeHub:
         self.codes = {}       # pairing code -> expires_at
         self.links = {}       # device_id -> websocket
         self.heartbeats = {}  # device_id -> last Heartbeat
+        self.last_seq = {}    # device_id -> seq of the last accepted Heartbeat (memory only)
         self.pending = {}     # request id -> (device_id, Future)
         self.server = None
 
@@ -97,6 +99,19 @@ class FakeHub:
         self.log(f"paired {device_id} ({req['device_kind']} '{req['device_name']}')")
         return device_id
 
+    def _pair_accept(self, device_id):
+        info = self.devices[device_id]
+        return p.sign({"device_id": device_id, "device_pubkey": info["pubkey"],
+                       "device_name": info["name"]}, "PairAccept", self.key)
+
+    def _heartbeat_refusal(self, msg):
+        """Why a signed Heartbeat is refused (replayed seq, clock skew), or None."""
+        if abs(msg["issued_at"] - self.clock()) > HEARTBEAT_SKEW:
+            return "heartbeat out of time window"
+        if msg["seq"] <= self.last_seq.get(msg["device"], -1):
+            return "heartbeat replayed"
+        return None
+
     # --- server ------------------------------------------------------------------------------
     async def start(self):
         self.server = await serve(self._handler, self.host, self.port, ssl=self.tls)
@@ -123,16 +138,19 @@ class FakeHub:
                     device = self._pair(msg)
                     if device is None:
                         return await self._refuse(ws, "pairing refused")
-                    accept = p.sign({"device_id": device}, "PairAccept", self.key)
-                    await ws.send(p.envelope("pair_accept", accept))
+                    await ws.send(p.envelope("pair_accept", self._pair_accept(device)))
                     self.links[device] = ws
                 elif kind == "heartbeat":
                     info = self.devices.get(msg["device"])
                     if (info is None or (device and msg["device"] != device)
                             or not p.verify(msg, "Heartbeat", info["pubkey"])):
                         return await self._refuse(ws, "heartbeat refused")
+                    reason = self._heartbeat_refusal(msg)
+                    if reason:
+                        return await self._refuse(ws, reason)
                     device = msg["device"]
                     self.links[device] = ws
+                    self.last_seq[device] = msg["seq"]
                     self.heartbeats[device] = msg
                     self.log(f"heartbeat {device}: battery {msg['battery']} preset "
                              f"{msg['preset']} kill {msg['kill']} app {msg['app_version']}")
