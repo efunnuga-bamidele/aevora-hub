@@ -19,7 +19,9 @@ import org.aevora.agent.guardian.Guardian
  * While [halted] (the kill switch is on) no card is shown or approved and no granted action runs.
  *
  * Callbacks ([onChange], each request's run and reply) are made without holding this object's
- * lock, so they may call back into the link.
+ * lock, so they may call back into the link. [approve] runs on a worker thread of the card's
+ * screen, so nothing a run or reply throws escapes it: a run that throws is answered ERROR naming
+ * only the exception class, and a reply that throws is dropped (the Hub times out).
  */
 class Approvals(
     private val guardian: Guardian,
@@ -91,7 +93,16 @@ class Approvals(
             grant = grants.mint(pending.req.id, pending.req.tool, pending.req.args, minOf(pending.card.deadline, now + GRANT_S))
         }
         onChange()
-        pending.reply(runGranted(grant, pending.req, pending.run))
+        val outcome = try {
+            runGranted(grant, pending.req, pending.run)
+        } catch (t: Throwable) {
+            ToolOutcome.failed(t)
+        }
+        try {
+            pending.reply(outcome)
+        } catch (t: Throwable) {
+            // Nothing to answer with: the Hub times out. Never let it reach the worker thread.
+        }
         return true
     }
 

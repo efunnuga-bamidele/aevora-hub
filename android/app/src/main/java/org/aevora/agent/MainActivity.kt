@@ -3,6 +3,8 @@ package org.aevora.agent
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import java.text.DateFormat
+import java.util.Date
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -42,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.aevora.agent.core.DeviceKind
 import org.aevora.agent.link.HubPairing
+import org.aevora.agent.link.LastError
 import org.aevora.agent.link.LinkState
 import org.aevora.agent.link.NotificationAccess
 import org.aevora.agent.link.OkHttpSockets
@@ -118,6 +121,7 @@ class MainActivity : ComponentActivity() {
         var notificationAccess by remember { mutableStateOf(NotificationAccess.ON) }
         var accessibility by remember { mutableStateOf(true) }
         var shareLabel by remember { mutableStateOf<String?>(null) }
+        var lastError by remember { mutableStateOf<LastError?>(null) }
         val linkState by app.linkState.collectAsState()
 
         suspend fun refresh() {
@@ -131,6 +135,7 @@ class MainActivity : ComponentActivity() {
             notificationAccess = NotificationService.state(this@MainActivity)
             accessibility = AgentAccessibilityService.turnedOn(this@MainActivity)
             shareLabel = withContext(Dispatchers.IO) { app.shareFolder.label() }
+            lastError = withContext(Dispatchers.IO) { app.store.lastError }
         }
 
         val chooseShare = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
@@ -222,6 +227,21 @@ class MainActivity : ComponentActivity() {
             message?.let {
                 InfoCard(container = MaterialTheme.colorScheme.secondaryContainer) {
                     Text(it, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+
+            lastError?.let { e ->
+                // An action the device could not answer (it was answered "error", or the Hub timed out).
+                InfoCard(container = MaterialTheme.colorScheme.errorContainer) {
+                    Text("Last error", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                    val time = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(e.at * 1000))
+                    Text("$time · ${e.tool} · ${e.exception}", color = MaterialTheme.colorScheme.onErrorContainer)
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { app.store.lastError = null }
+                            refresh()
+                        }
+                    }) { Text("Clear") }
                 }
             }
 

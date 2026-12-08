@@ -62,6 +62,11 @@ class ExecutorScheduler(
  *
  * Every callback carries the connection generation it belongs to; [stop] bumps it, so a late
  * callback from a closed socket or a cancelled timer does nothing.
+ *
+ * Nothing a tool or its answer throws escapes: running a tool, and building, signing and sending
+ * its ActionResult, are guarded; a failure is answered ERROR naming only the exception class
+ * (signed scheme v2, so small), kept as the store's [AgentStore.lastError], and, if even that
+ * cannot be signed, logged and dropped (the Hub times out).
  */
 class HubLink(
     private val store: AgentStore,
@@ -213,8 +218,10 @@ class HubLink(
                 return log("dropped frame: ${e.message}")
             }
             when (env.type) {
-                EnvelopeType.ACTION_REQUEST -> answer(env.msg)?.let {
-                    socket?.send(Envelope(EnvelopeType.ACTION_RESULT, it).encode())
+                EnvelopeType.ACTION_REQUEST -> try {
+                    send(answer(env.msg))
+                } catch (t: Throwable) {
+                    log("could not answer an action request (${ToolOutcome.exceptionName(t)})")
                 }
                 EnvelopeType.ERROR -> log("hub error: ${env.msg["reason"]}")
                 else -> log("ignored ${env.type.id} frame")
@@ -278,6 +285,15 @@ class HubLink(
             log("dropped action request for another device")
             return null
         }
+        return try {
+            answerChecked(req, pairing)
+        } catch (t: Throwable) {
+            result(req, failure(req, t))
+        }
+    }
+
+    /** [answer] for a request whose signature and device were checked. */
+    private fun answerChecked(req: ActionRequest, pairing: HubPairing): JsonObject? {
         try {
             replay.accept(req)
         } catch (e: ReplayException) {
@@ -307,7 +323,7 @@ class HubLink(
         // The action runs only while the app decided on here is still in front, aimed as the card
         // showed; every tool checks the kill switch again right before it acts. A screen tool's
         // checks run again inside screen.run, once the screen has settled after the card.
-        val run = { r: ActionRequest ->
+        fun runChecked(r: ActionRequest): ToolOutcome =
             gate(r, screenCheck = false) ?: if (onScreen) {
                 screen.run(r, foreground, aim.target, halted)
             } else if (onHandoff) {
@@ -320,7 +336,7 @@ class HubLink(
                     else -> runTool(r)
                 }
             }
-        }
+        val run = { r: ActionRequest -> guarded(r) { runChecked(r) } }
         val detail = when {
             onScreen -> screen.cardDetail(req.tool, foreground, aim.target)
             onShare -> files.cardDetail(req)
@@ -359,10 +375,47 @@ class HubLink(
         return if (screenCheck && req.tool in ScreenTools.TOOLS) screen.check(req.tool) else null
     }
 
-    /** Sends the answer to a card on the current connection, if there is one. */
-    private fun replyLater(req: ActionRequest, outcome: ToolOutcome) = synchronized(this) {
-        val msg = finish(req, Decision.ASK_FIRST, outcome)
-        socket?.send(Envelope(EnvelopeType.ACTION_RESULT, msg).encode())
+    /**
+     * Sends the answer to a card on the current connection, if there is one. If building or
+     * sending it throws, a small ERROR goes instead; if that throws too, it is logged and dropped.
+     */
+    private fun replyLater(req: ActionRequest, outcome: ToolOutcome): Unit = synchronized(this) {
+        try {
+            send(finish(req, Decision.ASK_FIRST, outcome))
+        } catch (t: Throwable) {
+            try {
+                send(result(req, failure(req, t)))
+            } catch (again: Throwable) {
+                log("dropped the answer to ${req.id} (${ToolOutcome.exceptionName(again)})")
+            }
+        }
+    }
+
+    private fun send(result: JsonObject?) {
+        if (result != null) socket?.send(Envelope(EnvelopeType.ACTION_RESULT, result).encode())
+    }
+
+    /** [block]'s outcome, or, if it throws, the [failure] answer. */
+    private inline fun guarded(req: ActionRequest, block: () -> ToolOutcome): ToolOutcome =
+        try {
+            block()
+        } catch (t: Throwable) {
+            failure(req, t)
+        }
+
+    /**
+     * [req] failed with [t]: logs and keeps it as the last error (time, tool, exception class only)
+     * and gives the ERROR to answer with.
+     */
+    private fun failure(req: ActionRequest, t: Throwable): ToolOutcome {
+        val name = ToolOutcome.exceptionName(t)
+        log("${req.tool} ${req.id} failed (${name})")
+        try {
+            store.lastError = LastError(clock.now(), req.tool, name)
+        } catch (ignored: Throwable) {
+            log("could not keep the last error")
+        }
+        return ToolOutcome.failed(t)
     }
 
     private fun runTool(req: ActionRequest): ToolOutcome = when (req.tool) {
@@ -371,12 +424,16 @@ class HubLink(
         else -> ToolOutcome.reason(ResultStatus.BLOCKED, "not available yet")
     }
 
-    /** Audits [req] (never its args or the result body) and signs its ActionResult. */
-    private fun finish(req: ActionRequest, decision: Decision, outcome: ToolOutcome): JsonObject {
-        val why = (outcome.body as? JsonObject)?.get("reason")?.let { (it as? JsonPrimitive)?.content }
-        val text = if (outcome.status == ResultStatus.DONE || why == null) outcome.status.id else "${outcome.status.id}: $why"
+    /**
+     * Signs [req]'s ActionResult and audits what is sent (never its args or the result body); null
+     * when not even an ERROR could be signed.
+     */
+    private fun finish(req: ActionRequest, decision: Decision, outcome: ToolOutcome): JsonObject? {
+        val (sent, signed) = signed(req, outcome)
+        val why = (sent.body as? JsonObject)?.get("reason")?.let { (it as? JsonPrimitive)?.content }
+        val text = if (sent.status == ResultStatus.DONE || why == null) sent.status.id else "${sent.status.id}: $why"
         audit.append(AuditRow(clock.now(), req.id, req.tool, req.category, decision.id, text))
-        return result(req, outcome.status, outcome.body)
+        return signed
     }
 
     private fun deviceStatus(): JsonObject = JsonObject(
@@ -392,8 +449,31 @@ class HubLink(
 
     private fun reason(text: String) = JsonObject(mapOf("reason" to JsonPrimitive(text)))
 
-    private fun result(req: ActionRequest, status: ResultStatus, body: JsonElement): JsonObject =
-        Signing.sign(ActionResult(req.id, status, body, "android-${req.id}").toJson(), SignedKind.ActionResult, signer)
+    private fun result(req: ActionRequest, status: ResultStatus, body: JsonElement): JsonObject? =
+        signed(req, ToolOutcome(status, body)).second
+
+    private fun result(req: ActionRequest, outcome: ToolOutcome): JsonObject? = result(req, outcome.status, outcome.body)
+
+    /**
+     * [outcome] and its signed ActionResult; if building or signing it throws (the Keystore refuses
+     * a signature, say), the [failure] ERROR and its signed result instead, or null with it when
+     * even that cannot be signed.
+     */
+    private fun signed(req: ActionRequest, outcome: ToolOutcome): Pair<ToolOutcome, JsonObject?> =
+        try {
+            outcome to sign(req, outcome)
+        } catch (t: Throwable) {
+            val error = failure(req, t)
+            error to try {
+                sign(req, error)
+            } catch (again: Throwable) {
+                log("dropped the answer to ${req.id}: the error could not be signed (${ToolOutcome.exceptionName(again)})")
+                null
+            }
+        }
+
+    private fun sign(req: ActionRequest, outcome: ToolOutcome): JsonObject =
+        Signing.sign(ActionResult(req.id, outcome.status, outcome.body, "android-${req.id}").toJson(), SignedKind.ActionResult, signer)
 
     companion object {
         const val HEARTBEAT_MS = 30_000L

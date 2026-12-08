@@ -4,6 +4,13 @@ All notable changes are listed here. Versions follow SemVer once the first relea
 
 ## Unreleased
 
+## 0.1.5
+
+- fix(android): a large result (a screenshot is about 1 MB) no longer crashes the agent. Android Keystore's Ed25519 accepts only small inputs, so the device now signs its messages with signature scheme v2: `"aevora-sig-v2\n"` + SHA-256 of the canonical JSON (46 bytes). Update the Hub first: it accepts v2 and the old (legacy) signature, so 0.1.4 devices keep working.
+- fix(android): nothing a tool or its answer throws can crash the agent (and switch off its accessibility service). The action is answered `error` with only the exception's class, e.g. "the device could not answer (SignatureException)"; if even that cannot be signed it is dropped and the Hub times out.
+- feat(android): a "Last error" card on the main screen (time, tool and exception class only) with a Clear button.
+- fix(hub): device signatures are accepted in scheme v2 or legacy.
+
 ## 0.1.4
 
 - fix(android): after an approval card closes, the action waits (up to 3 s) for the screen to settle: a readable app window of another app in front and no agent window focused or active. HyperOS briefly reports the closing card, or no window at all, as in front, which refused approved actions. The checks after the wait are unchanged and still refuse if it never settles.

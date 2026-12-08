@@ -16,9 +16,10 @@ from aevora_hub.server import Hub, build_server
 class FakeDevice:
     """Stands in for the Android Agent, using the Kotlin-parity Python protocol."""
 
-    def __init__(self, payload, label="POCO X7", kind="phone", key=None):
+    def __init__(self, payload, label="POCO X7", kind="phone", key=None, v2=False):
         self.payload, self.label, self.kind = payload, label, kind
         self.key = key or p.generate_key()
+        self.v2 = v2  # sign as a 0.1.5+ agent does (signature scheme v2); else as 0.1.4 does
         self.guard = p.ReplayGuard()
         self.device_id = None
         self.ws = None
@@ -41,7 +42,8 @@ class FakeDevice:
     async def pair(self, code=None):
         req = p.sign({"device_name": self.label, "device_kind": self.kind,
                       "device_pubkey": p.public_b64(self.key),
-                      "pairing_code": code or self.payload["pairing_code"]}, "PairRequest", self.key)
+                      "pairing_code": code or self.payload["pairing_code"]}, "PairRequest", self.key,
+                     v2=self.v2)
         await self.ws.send(p.envelope("pair_request", req))
         kind, msg = await self.recv()
         if kind == "pair_accept":
@@ -55,18 +57,18 @@ class FakeDevice:
             seq, self.seq = self.seq, self.seq + 1
         hb = p.sign({"device": self.device_id, "issued_at": int(issued_at or time.time()),
                      "seq": seq, "battery": battery, "preset": preset, "kill": False,
-                     "app_version": "0.1.0-test"}, "Heartbeat", self.key)
+                     "app_version": "0.1.0-test"}, "Heartbeat", self.key, v2=self.v2)
         await self.ws.send(p.envelope("heartbeat", hb))
 
-    async def answer_one(self, signing_key=None, status="done"):
+    async def answer_one(self, signing_key=None, status="done", result=None):
         kind, req = await self.recv()
         assert kind == "action_request"
         assert p.verify(req, "ActionRequest", self.payload["hub_pubkey"])
         self.guard.accept(req)
         self.received.append(req)
         result = p.sign({"id": req["id"], "status": status, "audit_ref": "dev-audit-1",
-                         "result": {"tool": req["tool"], "echo": req["args"]}},
-                        "ActionResult", signing_key or self.key)
+                         "result": result or {"tool": req["tool"], "echo": req["args"]}},
+                        "ActionResult", signing_key or self.key, v2=self.v2)
         await self.ws.send(p.envelope("action_result", result))
         return req
 
@@ -111,9 +113,9 @@ def mcp(hub):
     return build_server(hub)  # auth=None: the test config has auth disabled
 
 
-async def paired(hub, name="phone", preset="assistant", kind="phone"):
+async def paired(hub, name="phone", preset="assistant", kind="phone", v2=False):
     """A FakeDevice of `kind` paired as `name` that has sent one Heartbeat (caller closes it)."""
-    device = await FakeDevice(pair_payload(hub, name), kind=kind).connect()
+    device = await FakeDevice(pair_payload(hub, name), kind=kind, v2=v2).connect()
     kind, _ = await device.pair()
     assert kind == "pair_accept"
     await device.heartbeat(preset=preset)

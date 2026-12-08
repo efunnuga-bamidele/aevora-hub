@@ -6,6 +6,7 @@ file no longer matches what this script produces, so run it after changing the r
 
     python tools/gen_parity_fixtures.py
 """
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -40,6 +41,31 @@ HANDOFF_MESSAGES = [
                           "scope": "task:task_42-a", "issued_at": 1765152000,
                           "expires_at": 1765166400, "daily_limit": 0}),
 ]
+
+# Signature scheme v2 vectors, device key (DEVICE_SEED_HEX): (kind, message, fill or None). A fill
+# sets message["result"][field] = unit * repeat when the test builds the message, so the >= 1 MiB
+# body is not stored in the fixture.
+LARGE_FILL = {"field": "png_base64", "unit": "iVBORw0KGgoAAAANSUhEUgAA", "repeat": 48 * 1024}
+V2_MESSAGES = [
+    ("ActionResult", {"id": "req-0005-test", "status": "done", "audit_ref": "android-req-0005-test",
+                      "result": {"package": "org.example.chat", "width": 576, "height": 1280,
+                                 "png_base64": ""}}, LARGE_FILL),
+    ("ActionResult", {"id": "req-0006-test", "status": "error", "audit_ref": "android-req-0006-test",
+                      "result": {"reason": "the device could not answer (SignatureException)"}}, None),
+    ("Heartbeat", {"device": "dev-test", "issued_at": 1765152000, "seq": 3, "battery": 64,
+                   "preset": "assistant", "kill": False, "app_version": "0.1.5"}, None),
+    ("PairRequest", {"device_name": "POCO X7", "device_kind": "phone",
+                     "device_pubkey": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+                     "pairing_code": "abcdefgh123"}, None),
+]
+
+
+def filled(msg, fill):
+    """The message a v2 vector stands for: [msg] with its fill applied."""
+    if fill is None:
+        return msg
+    return {**msg, "result": {**msg["result"], fill["field"]: fill["unit"] * fill["repeat"]}}
+
 
 # (name, message, signature field or None). Each must survive a JSON round trip unchanged.
 CANONICAL_CASES = [
@@ -191,11 +217,26 @@ def build():
     handoff = []
     for kind, msg in HANDOFF_MESSAGES:
         p.validate({**msg, "sig": "x" * 86}, kind)
-        signed = p.sign(msg, kind, device_key)
+        signed = p.sign(msg, kind, device_key, v2=True)  # what the agent sends from 0.1.5
         p.validate(signed, kind)
         handoff.append({"kind": kind, "seed_hex": DEVICE_SEED_HEX, "public": p.public_b64(device_key),
                         "sig_field": "sig", "message": msg,
-                        "canonical": p.canonical(signed, "sig").decode("utf-8"), "signed": signed})
+                        "canonical": p.canonical(signed, "sig").decode("utf-8"), "signed": signed,
+                        "signed_legacy": p.sign(msg, kind, device_key)})
+
+    v2 = []
+    for kind, msg, fill in V2_MESSAGES:
+        field = p.SIG_FIELDS[kind]
+        full = filled(msg, fill)
+        signed = p.sign(full, kind, device_key, v2=True)
+        p.validate(signed, kind)
+        data = p.canonical(full, field)
+        assert fill is None or len(data) >= 1024 * 1024, "the large vector must be >= 1 MiB"
+        v2.append({"kind": kind, "seed_hex": DEVICE_SEED_HEX, "public": p.public_b64(device_key),
+                   "sig_field": field, "message": msg, "fill": fill, "canonical_length": len(data),
+                   "canonical_sha256": hashlib.sha256(data).hexdigest(),
+                   "signed_bytes_hex": p.signed_bytes_v2(full, field).hex(),
+                   "sig_v2": signed[field], "sig_legacy": p.sign(full, kind, device_key)[field]})
 
     canonical = []
     for name, msg, field in CANONICAL_CASES:
@@ -242,6 +283,7 @@ def build():
         "generated_by": "tools/gen_parity_fixtures.py; do not edit by hand",
         "signature_vector": vector,
         "handoff_vectors": handoff,
+        "signature_v2_vectors": v2,
         "canonical": canonical,
         "canonical_refused": refused,
         "sensitive_apps": [{"app": a, "sensitive": g.is_sensitive_app(a)} for a in APP_CASES],

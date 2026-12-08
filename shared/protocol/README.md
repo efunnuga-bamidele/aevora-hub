@@ -10,7 +10,20 @@ Signed messages and their one signature field: ActionRequest `hub_sig`, ActionRe
 HandoffReply `sig` (device key), FullControlGrant `sig` (device key).
 PairingPayload (the QR) and Error are unsigned.
 
-- Algorithm: Ed25519 (RFC 8032, pure, no pre-hash) over the canonical bytes below.
+- Algorithm: Ed25519 (RFC 8032, pure, no pre-hash) over the signed bytes of one of two schemes:
+  - **v2** (devices from 0.1.5): the 14 ASCII bytes `aevora-sig-v2` plus a newline (`\n`),
+    followed by the 32 raw bytes of SHA-256 over the canonical bytes below: 46 bytes whatever the
+    message size. Android Keystore's Ed25519 refuses inputs above about 16 KiB, and a screenshot
+    result is about 1 MB.
+  - **legacy** (devices up to 0.1.4, and the Hub's own ActionRequest and PairAccept): the
+    canonical bytes themselves.
+- The device signs its kinds (ActionResult, Heartbeat, PairRequest, HandoffReply,
+  FullControlGrant) with v2. The Hub signs its kinds legacy.
+- Verifiers (the Hub for device messages, the device for Hub messages) accept a signature under
+  either scheme. The two cannot be confused: canonical bytes are a JSON object and always begin
+  with `{`, while v2 signed bytes begin with `a`.
+- Parity: `shared/tests/fixtures/parity.json` `signature_v2_vectors` (one with a body over 1 MiB,
+  built from its `fill`) and `handoff_vectors` (`signed` is v2, `signed_legacy` legacy).
 - Public keys (32 bytes) and signatures (64 bytes): base64url, **no padding** (43 and 86 chars).
 - Times: whole Unix seconds (integers). An ActionRequest lives at most 120 s
   (`expires_at - issued_at <= 120`); its `id` is accepted once.
@@ -28,7 +41,7 @@ PairingPayload (the QR) and Error are unsigned.
    - numbers: integers only, plain decimal (`-` for negatives). Messages containing a
      non-integer number are refused, so float formatting never matters;
    - `true`, `false`, `null` as literals.
-3. Encode as UTF-8; sign those bytes.
+3. Encode as UTF-8. Legacy signs those bytes; v2 signs the prefix and their SHA-256 (above).
 
 ## Test vector (TEST ONLY)
 
