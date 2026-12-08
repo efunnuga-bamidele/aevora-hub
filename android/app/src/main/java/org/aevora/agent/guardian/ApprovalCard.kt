@@ -60,7 +60,8 @@ data class ApprovalCard(
         /** Arg names that say who or what the action is aimed at, most specific first. */
         private val TARGET_ARGS = listOf("recipient", "to", "number", "app", "package", "key", "path")
 
-        fun of(req: ActionRequest, guardian: Guardian, deadline: Long, detail: String? = null): ApprovalCard {
+        /** [action] replaces the tool's plain-words title when the caller knows more (the app in front). */
+        fun of(req: ActionRequest, guardian: Guardian, deadline: Long, detail: String? = null, action: String? = null): ApprovalCard {
             val full = req.category in guardian.messageCategories || req.category == TYPE_TEXT
             val lines = req.args.map { (name, value) ->
                 val text = render(value)
@@ -69,7 +70,7 @@ data class ApprovalCard(
             }
             val target = TARGET_ARGS.firstNotNullOfOrNull { name -> req.args[name]?.let { render(it) } }
             return ApprovalCard(
-                req.id, ACTIONS[req.tool] ?: "Run ${req.tool}", target, req.category.uppercase(),
+                req.id, action ?: ACTIONS[req.tool] ?: "Run ${req.tool}", target, req.category.uppercase(),
                 guardian.tier(req.category), lines, deadline, detail,
             )
         }

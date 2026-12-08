@@ -180,17 +180,73 @@ class FakeScreen(
     /** Every action that reached the screen, e.g. "tap 50,25", "back". */
     val acts = mutableListOf<String>()
     var settles = 0
+    /** Runs inside [settle], i.e. after the card was answered and before the re-check. */
+    var onSettle: () -> Unit = {}
+    /** Runs inside [capture], i.e. while the screenshot is being taken. */
+    var onCapture: () -> Unit = {}
+    var shot: Capture = Capture.Png(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()), 576, 1280)
+    var captures = 0
 
     override fun enabled() = on
     override fun foreground() = front
     override fun settle() {
         settles++
+        onSettle()
     }
     override fun root(): ScreenNode? = tree
     override fun tap(x: Int, y: Int) = acts.add("tap $x,$y")
     override fun scroll(direction: ScrollDirection) = acts.add("scroll ${direction.id}")
     override fun back() = acts.add("back")
     override fun home() = acts.add("home")
+    override fun capture(maxSide: Int): Capture {
+        captures++
+        onCapture()
+        return shot
+    }
+}
+
+/** An Aevora Share folder in memory; [touched] records every path that reached it. */
+class MemoryShare(var chosen: Boolean = true) : ShareFolder {
+    val files = linkedMapOf<String, ByteArray>()
+    val folders = mutableSetOf<String>()
+    val touched = mutableListOf<List<String>>()
+
+    private fun key(path: List<String>): String {
+        touched += path
+        return path.joinToString("/")
+    }
+
+    override fun chosen() = chosen
+
+    override fun stat(path: List<String>): ShareEntry? {
+        val k = key(path)
+        return when {
+            path.isEmpty() || k in folders -> ShareEntry(path.lastOrNull().orEmpty(), true, 0, 0)
+            k in files -> ShareEntry(path.last(), false, files.getValue(k).size.toLong(), 1_765_000_000L)
+            else -> null
+        }
+    }
+
+    override fun list(path: List<String>): List<ShareEntry> {
+        val k = key(path)
+        val prefix = if (k.isEmpty()) "" else "$k/"
+        fun direct(name: String) = name.startsWith(prefix) && '/' !in name.removePrefix(prefix)
+        return folders.filter(::direct).map { ShareEntry(it.removePrefix(prefix), true, 0, 0) } +
+            files.filterKeys(::direct).map { (n, b) -> ShareEntry(n.removePrefix(prefix), false, b.size.toLong(), 1_765_000_000L) }
+    }
+
+    override fun read(path: List<String>, maxBytes: Int): ByteArray? =
+        files[key(path)]?.let { it.copyOf(minOf(it.size, maxBytes + 1)) }
+
+    override fun write(path: List<String>, bytes: ByteArray, replace: Boolean): Boolean {
+        val k = key(path)
+        if (k in folders || (k in files && !replace)) return false
+        for (i in 1 until path.size) folders += path.take(i).joinToString("/")
+        files[k] = bytes
+        return true
+    }
+
+    override fun delete(path: List<String>): Boolean = files.remove(key(path)) != null
 }
 
 class FakeLauncher(val labels: Map<String, String> = emptyMap()) : AppLauncher {

@@ -9,8 +9,8 @@ import org.aevora.agent.core.ResultStatus
 import org.aevora.agent.guardian.Guardian
 
 /**
- * The accessibility tools: `read_screen`, `open_app`, `tap`, `scroll`, `back`, `home` and
- * `type_text`. The app in front is the authoritative foreground for Guardian ([foreground]).
+ * The accessibility tools: `read_screen`, `screenshot`, `open_app`, `tap`, `scroll`, `back`, `home`
+ * and `type_text`. The app in front is the authoritative foreground for Guardian ([foreground]).
  *
  * Every tool, at dispatch ([check]) and again right before it acts ([run]), is refused while
  * accessibility is off, while the app in front is unknown, sensitive (taxonomy heuristic or the
@@ -20,7 +20,8 @@ import org.aevora.agent.guardian.Guardian
  *
  * Node ids are positions in `read_screen`'s list (pre-order, visible text, editable and password
  * nodes only, at most [MAX_NODES]). Password fields are never read or typed into; secret-looking
- * text is replaced by "[hidden]".
+ * text is replaced by "[hidden]". A screenshot is taken straight after the re-check and kept only
+ * if the same, still allowed, app is in front once it is taken.
  */
 class ScreenTools(
     private val guardian: Guardian,
@@ -58,6 +59,10 @@ class ScreenTools(
         else -> Aim(null, null)
     }
 
+    /** The approval card's title, where it names the app in front; null for the default title. */
+    fun cardAction(tool: String, foreground: String): String? =
+        if (tool == SCREENSHOT) "Take a screenshot of ${launcher.label(foreground).ifEmpty { foreground }}" else null
+
     /** The approval card's extra line: the app in front and the target, if any. */
     fun cardDetail(foreground: String, target: String?): String =
         listOfNotNull("App in front: $foreground", target?.let { "Target: $it" }).joinToString("\n")
@@ -76,6 +81,7 @@ class ScreenTools(
         }
         return when (req.tool) {
             READ_SCREEN -> readScreen(expected)
+            SCREENSHOT -> screenshot(expected)
             OPEN_APP -> openApp(req.args)
             TAP -> tap(req.args)
             SCROLL -> scroll(req.args)
@@ -103,6 +109,24 @@ class ScreenTools(
             ResultStatus.DONE,
             JsonObject(mapOf("package" to JsonPrimitive(fg), "nodes" to JsonArray(nodes), "truncated" to JsonPrimitive(truncated))),
         )
+    }
+
+    /** Called right after [run]'s re-check, so nothing else runs between the check and the capture. */
+    private fun screenshot(fg: String): ToolOutcome {
+        val shot = port.capture(MAX_SIDE)
+        check(fg)?.let { return it } // another or a sensitive app came up while it was taken: discard it
+        return when (shot) {
+            is Capture.Failed -> ToolOutcome.reason(ResultStatus.ERROR, shot.reason)
+            is Capture.Png -> ToolOutcome(
+                ResultStatus.DONE,
+                JsonObject(
+                    mapOf(
+                        "package" to JsonPrimitive(fg), "width" to JsonPrimitive(shot.width), "height" to JsonPrimitive(shot.height),
+                        "png_base64" to JsonPrimitive(java.util.Base64.getEncoder().encodeToString(shot.bytes)),
+                    ),
+                ),
+            )
+        }
     }
 
     private fun openApp(args: JsonObject): ToolOutcome {
@@ -189,15 +213,26 @@ class ScreenTools(
 
     companion object {
         const val READ_SCREEN = "read_screen"
+        const val SCREENSHOT = "screenshot"
         const val OPEN_APP = "open_app"
         const val TAP = "tap"
         const val SCROLL = "scroll"
         const val BACK = "back"
         const val HOME = "home"
         const val TYPE_TEXT = "type_text"
-        val TOOLS = setOf(READ_SCREEN, OPEN_APP, TAP, SCROLL, BACK, HOME, TYPE_TEXT)
+        val TOOLS = setOf(READ_SCREEN, SCREENSHOT, OPEN_APP, TAP, SCROLL, BACK, HOME, TYPE_TEXT)
 
         const val MAX_NODES = 400
+        /** A screenshot's long side, in px, at most. */
+        const val MAX_SIDE = 1280
+
+        /** [width] x [height] scaled down, keeping its shape, so the long side is at most [maxSide]. */
+        fun scaledSize(width: Int, height: Int, maxSide: Int = MAX_SIDE): Pair<Int, Int> {
+            val long = maxOf(width, height)
+            if (long <= maxSide) return width to height
+            val scale = maxSide.toDouble() / long
+            return maxOf(1, Math.round(width * scale).toInt()) to maxOf(1, Math.round(height * scale).toInt())
+        }
         const val HIDDEN = "[hidden]"
 
         const val ACCESSIBILITY_OFF = "accessibility is off"

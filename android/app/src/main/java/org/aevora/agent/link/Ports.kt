@@ -148,6 +148,15 @@ interface ScreenPort : ForegroundTracker {
     fun scroll(direction: ScrollDirection): Boolean
     fun back(): Boolean
     fun home(): Boolean
+    /** A screenshot of the default display as PNG, scaled to at most [maxSide] px on its long side. */
+    fun capture(maxSide: Int): Capture
+}
+
+/** What [ScreenPort.capture] produced. */
+sealed interface Capture {
+    class Png(val bytes: ByteArray, val width: Int, val height: Int) : Capture
+    /** [reason] is the agent's own words, for the result. */
+    class Failed(val reason: String) : Capture
 }
 
 /** Starts apps by their launch intent. */
@@ -156,4 +165,30 @@ interface AppLauncher {
     fun launch(packageName: String): Boolean
     /** The app's display name, or "" when unknown; Guardian's heuristic also matches names. */
     fun label(packageName: String): String
+}
+
+/** One entry of the Aevora Share folder; [modified] is whole Unix seconds (0 when unknown). */
+data class ShareEntry(val name: String, val folder: Boolean, val size: Long, val modified: Long)
+
+/**
+ * The Aevora Share folder the owner chose (a Storage Access Framework tree on the device). Every
+ * [path] is a list of plain names under the folder, already checked by [SharePath]; the empty
+ * list is the folder itself.
+ */
+interface ShareFolder {
+    /** False until the owner chose the folder, and again if Android no longer grants it. */
+    fun chosen(): Boolean
+    /** What is at [path], or null when nothing is. */
+    fun stat(path: List<String>): ShareEntry?
+    /** The entries of the folder at [path]; empty when it is not a folder. */
+    fun list(path: List<String>): List<ShareEntry>
+    /** The file at [path], at most [maxBytes] + 1 bytes of it; null when it is not a file. */
+    fun read(path: List<String>, maxBytes: Int): ByteArray?
+    /**
+     * Writes [bytes] to the file at [path], creating missing parent folders. Replaces an existing
+     * file only when [replace]; false when it could not write.
+     */
+    fun write(path: List<String>, bytes: ByteArray, replace: Boolean): Boolean
+    /** Deletes the file at [path]; false when there is no such file or it could not. */
+    fun delete(path: List<String>): Boolean
 }

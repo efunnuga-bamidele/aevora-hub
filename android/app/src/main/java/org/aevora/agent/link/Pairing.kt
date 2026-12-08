@@ -45,6 +45,18 @@ class SchemaRules(schemaJson: String) {
         rules.getValue(def to prop).containsMatchIn(value)
 }
 
+/**
+ * The pairing box's state for its text: Pair is enabled only for text that parses as a pairing
+ * payload, and any other text shows [NOT_A_PAIRING_CODE], never the parser's own words.
+ */
+class PairingInput(val payload: PairingPayload?, val message: String?) {
+    val canPair: Boolean get() = payload != null
+
+    companion object {
+        const val NOT_A_PAIRING_CODE = "That isn't a pairing code. Scan the QR shown on your Hub."
+    }
+}
+
 /** The pairing checks, without any socket: parse the QR, build the request, check the answer. */
 class Pairing(private val rules: SchemaRules, private val clock: Clock) {
     /** Parses and checks QR or pasted text: wss:// only (ws:// to loopback for tests), unexpired. */
@@ -61,6 +73,16 @@ class Pairing(private val rules: SchemaRules, private val clock: Clock) {
         if (!rules.matches("PairingPayload", "pairing_code", payload.pairingCode)) throw PairingException("bad pairing code")
         if (payload.expiresAt <= clock.now()) throw PairingException("pairing code has expired; make a new one on the Hub")
         return payload
+    }
+
+    /** [parsePayload] for the pairing box: blank text shows nothing, any failure the friendly text. */
+    fun checkInput(text: String): PairingInput {
+        if (text.isBlank()) return PairingInput(null, null)
+        return try {
+            PairingInput(parsePayload(text), null)
+        } catch (e: PairingException) {
+            PairingInput(null, PairingInput.NOT_A_PAIRING_CODE)
+        }
     }
 
     fun request(payload: PairingPayload, signer: Signer, name: String, kind: DeviceKind): JsonObject {

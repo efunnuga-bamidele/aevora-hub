@@ -41,7 +41,7 @@ class ScreenFlowTest {
     private val notes = FakeNotifications()
     private val link = HubLink(
         store, deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, FakeStatus(), "0.1.0-test",
-        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, screen, FakeLauncher(), "org.aevora.agent"),
+        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, screen, FakeLauncher(), "org.aevora.agent"), FilesTool(MemoryShare()),
         MemoryAudit(), Backoff(random = Random(7)),
     ).also { it.start() }
     private var nextId = 1
@@ -61,6 +61,7 @@ class ScreenFlowTest {
 
     private val everyTool: List<Pair<String, Array<Pair<String, JsonElement>>>> = listOf(
         "read_screen" to arrayOf(),
+        "screenshot" to arrayOf(),
         "open_app" to arrayOf("package" to JsonPrimitive("org.example.maps")),
         "tap" to arrayOf("node_id" to JsonPrimitive(1)),
         "scroll" to arrayOf("direction" to JsonPrimitive("down")),

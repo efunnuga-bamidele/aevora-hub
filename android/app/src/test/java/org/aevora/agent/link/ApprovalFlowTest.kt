@@ -45,7 +45,7 @@ class ApprovalFlowTest {
     private val audit = MemoryAudit()
     private val link = HubLink(
         store, deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, FakeStatus(), "0.1.0-test",
-        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, FakeScreen(on = false), FakeLauncher(), "org.aevora.agent"),
+        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, FakeScreen(on = false), FakeLauncher(), "org.aevora.agent"), FilesTool(MemoryShare()),
         audit, Backoff(random = Random(7)),
     ).also { it.start() }
 

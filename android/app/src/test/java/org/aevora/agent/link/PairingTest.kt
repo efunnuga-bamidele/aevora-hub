@@ -13,6 +13,7 @@ import org.aevora.agent.core.PairingPayload
 import org.aevora.agent.core.SignedKind
 import org.aevora.agent.core.Signing
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -67,6 +68,29 @@ class PairingTest {
         assertThrows(PairingException::class.java) { pairing.parsePayload(payloadJson(expires = clock.now)) }
         assertThrows(PairingException::class.java) { pairing.parsePayload("not json") }
         assertThrows(PairingException::class.java) { pairing.parsePayload("{\"hub_url\":\"wss://x\"}") }
+    }
+
+    @Test
+    fun pairingBoxEnablesPairOnlyForAPayload() {
+        val ok = pairing.checkInput("  " + payloadJson() + "\n")
+        assertTrue(ok.canPair)
+        assertEquals(null, ok.message)
+        val blank = pairing.checkInput("   ")
+        assertFalse(blank.canPair)
+        assertEquals(null, blank.message) // nothing typed yet: no complaint
+    }
+
+    @Test
+    fun pairingBoxShowsTheFriendlyTextForAnyParseFailure() {
+        val junk = listOf(
+            "hello", "{}", "[1,2]", "{\"hub_url\":\"wss://x\"}", payloadJson(url = "ws://hub.example.ts.net"),
+            payloadJson(expires = clock.now), payloadJson().replace("code-12345678", "x"),
+        )
+        for (text in junk) {
+            val input = pairing.checkInput(text)
+            assertFalse(text, input.canPair)
+            assertEquals(text, "That isn't a pairing code. Scan the QR shown on your Hub.", input.message)
+        }
     }
 
     @Test
