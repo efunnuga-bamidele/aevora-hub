@@ -59,16 +59,16 @@ class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
 
     /** True between onResume and onPause: the setup checklist re-checks only while it is in front. */
-    private var visible by mutableStateOf(false)
+    private var inFront by mutableStateOf(false)
 
     override fun onResume() {
         super.onResume()
         resumes++
-        visible = true
+        inFront = true
     }
 
     override fun onPause() {
-        visible = false
+        inFront = false
         super.onPause()
     }
 
@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             ChecklistScreen(
-                app, resumes, visible,
+                app, resumes, inFront,
                 onPicklist = { editPicklist = true },
                 onMainScreen = { close() },
                 onClose = { close() },
