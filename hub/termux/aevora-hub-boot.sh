@@ -7,6 +7,10 @@
 #   aevora-hub-boot.sh start-loop  start the restart loop in the background (one copy only)
 #   aevora-hub-boot.sh stop-loop   stop the restart loop and its Hub
 #   aevora-hub-boot.sh loop        the restart loop itself, in the foreground
+#   aevora-hub-boot.sh start       start the Hub now: the runit service if it is set up, else
+#                                  the restart loop (the Agent's "Start Hub" button runs this)
+#   aevora-hub-boot.sh stop        stop the Hub until the next boot or start (the Agent's
+#                                  "Stop Hub" button runs this)
 #
 # No root. Writes only the log and pid files under ~/.local/state/aevora-hub/.
 set -uo pipefail
@@ -110,10 +114,47 @@ boot() {
     fi
 }
 
+have_service() {
+    [ -x "$SERVICE/run" ] && command -v sv >/dev/null 2>&1
+}
+
+start_hub() {
+    wake_lock
+    if have_service; then
+        export SVDIR="$PREFIX/var/service"
+        command -v service-daemon >/dev/null 2>&1 && service-daemon start >/dev/null 2>&1
+        for _ in $(seq 1 10); do
+            [ -e "$SERVICE/supervise/ok" ] && break
+            sleep 1
+        done
+        if sv up aevora-hub; then
+            note "start: runit service up"
+            echo "Aevora Hub started (runit). Log: ${LOG_DIR}/sv/current"
+        else
+            echo "runit is not running yet. Close Termux completely (type exit in every session)"
+            echo "and open it again; then tap Start Hub again."
+            return 1
+        fi
+    else
+        start_loop
+    fi
+}
+
+stop_hub() {
+    if have_service; then
+        export SVDIR="$PREFIX/var/service"
+        sv down aevora-hub && note "stop: runit service down" \
+            && echo "Aevora Hub stopped. It starts again at the next boot (sv-disable aevora-hub keeps it off)."
+    fi
+    stop_loop
+}
+
 case "${1:-boot}" in
     boot) boot ;;
     loop) run_loop ;;
     start-loop) wake_lock; start_loop ;;
     stop-loop) stop_loop ;;
-    *) echo "usage: $(basename "$0") [boot|start-loop|stop-loop|loop]" >&2; exit 2 ;;
+    start) start_hub ;;
+    stop) stop_hub ;;
+    *) echo "usage: $(basename "$0") [boot|start|stop|start-loop|stop-loop|loop]" >&2; exit 2 ;;
 esac

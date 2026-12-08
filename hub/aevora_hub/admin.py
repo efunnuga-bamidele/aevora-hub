@@ -3,16 +3,22 @@ Hub kill switch and the Full control grant. It changes nothing and issues no pai
 pairing is `aevora-hub pair` in the Hub host's shell (pairing.py), because on Android any app can
 reach this loopback port.
 
+`/health` is for the Aevora Agent's setup checklist on the Hub host: counts and flags only (version,
+uptime, off, devices online and paired), never a device name, key or grant detail, because any app
+on the Hub host can read it.
+
 No sign-in on purpose: it listens on loopback only and Tailscale serve publishes it on the
 tailnet only (never through Funnel), and it shows only what list_devices shows Claude. The Host
 check below refuses DNS-rebinding pages in a browser on the Hub host itself.
 """
 import html
+import time
+from importlib import metadata
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.responses import HTMLResponse
+from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
 
 from . import state
@@ -32,7 +38,27 @@ def _grant_line(status):
             "auto-sends used today.</p>")
 
 
-def build_admin(hub, allowed_hosts):
+def _version():
+    try:
+        return metadata.version("aevora-hub-shared")
+    except metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def build_admin(hub, allowed_hosts, clock=time.monotonic):
+    started = clock()
+    version = _version()
+
+    def health(request):
+        devices = hub.list_devices()
+        return JSONResponse({
+            "version": version,
+            "uptime_s": int(clock() - started),
+            "off": state.is_off(hub.state_dir),
+            "devices_online": sum(1 for d in devices if d["online"]),
+            "devices_total": len(devices),
+        }, headers={"Cache-Control": "no-store"})
+
     def index(request):
         off = state.is_off(hub.state_dir)
         rows = "".join(
@@ -50,5 +76,6 @@ def build_admin(hub, allowed_hosts):
                 "Termux (see docs/SETUP-HUB.md).</p>")
         return HTMLResponse(PAGE.format(body=body), headers={"Cache-Control": "no-store"})
 
-    return Starlette(routes=[Route("/", index, methods=["GET"])],
+    return Starlette(routes=[Route("/", index, methods=["GET"]),
+                             Route("/health", health, methods=["GET"])],
                      middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)])
