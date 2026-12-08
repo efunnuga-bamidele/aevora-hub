@@ -1,0 +1,30 @@
+# Aevora Hub config. Copy to ~/.config/aevora-hub/config.toml (or point AEVORA_HUB_CONFIG at it)
+# and fill in your own values. Your real file stays out of git.
+#
+# Every listener binds 127.0.0.1. Tailscale publishes them:
+#   Funnel (public):          /mcp and the OAuth paths   -> 127.0.0.1:mcp_port
+#   tailscale serve (tailnet): device WebSocket          -> 127.0.0.1:device_port
+#   tailscale serve (tailnet): admin page                -> 127.0.0.1:admin_port
+
+# Public HTTPS address Funnel gives the Hub (Claude's connector URL is this + /mcp).
+public_base_url = "https://aevora-hub.example-tailnet.ts.net"
+
+# What devices dial (put in the pairing QR), and the admin page address, both tailnet only.
+device_url = "wss://aevora-hub.example-tailnet.ts.net:8711"
+admin_url = "https://aevora-hub.example-tailnet.ts.net:8712"
+
+mcp_port = 8710
+device_port = 8711
+admin_port = 8712
+
+# Hub key, devices.json, audit.db, kill and revocation flags.
+state_dir = "~/.local/share/aevora-hub"
+
+# The GitHub login(s) allowed to use the connector. Anyone else is refused.
+allowed_github_logins = ["your-github-login"]
+
+# GitHub OAuth app credentials: either set AEVORA_HUB_GITHUB_CLIENT_ID and
+# AEVORA_HUB_GITHUB_CLIENT_SECRET in the environment, or name a chmod-600 TOML file holding
+#   client_id = "..."
+#   client_secret = "..."
+# oauth_secret_file = "~/.config/aevora-hub/github-oauth.toml"
