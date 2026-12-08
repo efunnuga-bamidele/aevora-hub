@@ -28,10 +28,13 @@ abstract class CopySharedFiles : DefaultTask() {
     }
 }
 
-// The JVM unit tests read the same taxonomy plus the parity fixture written by
-// tools/gen_parity_fixtures.py from the Python reference.
+// The JVM unit tests read the same taxonomy and protocol schema, plus the parity fixture written
+// by tools/gen_parity_fixtures.py from the Python reference.
 val copySharedTestResources = tasks.register<CopySharedFiles>("copySharedTestResources") {
-    sources.from(sharedDir.file("guardian/taxonomy.json"), sharedDir.file("tests/fixtures/parity.json"))
+    sources.from(
+        sharedDir.file("guardian/taxonomy.json"), sharedDir.file("tests/fixtures/parity.json"),
+        sharedDir.file("protocol/schema.json"),
+    )
     outputDir.set(layout.buildDirectory.dir("generated/sharedTestResources"))
 }
 
@@ -107,6 +110,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.bouncycastle.bcprov)
+    implementation(libs.okhttp)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.zxing.android.embedded)
 
     testImplementation(libs.junit)
 }
