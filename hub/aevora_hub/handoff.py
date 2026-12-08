@@ -243,13 +243,12 @@ class Handoffs:
         w = self.waiting.get(msg["handoff_id"])
         if w is None or w.device != name or w.future.done():
             return self._refuse_reply(name, "not_waiting")
-        if guardian.looks_secret(msg["text"]):
-            outcome = ("refused", "secret_text_refused")
-            self.audit.log("handoff_reply", device=name, tool="chatgpt_open", status="refused",
-                           reason="secret_text")
-        else:
-            outcome = ("reply", msg["text"])
-            self.audit.log("handoff_reply", device=name, tool="chatgpt_open", status="done")
+        # Lines that look secret are hidden rather than refusing the whole reply: a long ChatGPT
+        # answer often has one line the floor flags ("a 4096 token context").
+        text = guardian.redact_lines(msg["text"])
+        outcome = ("reply", text)
+        self.audit.log("handoff_reply", device=name, tool="chatgpt_open", status="done",
+                       **({"reason": "secret_lines_hidden"} if text != msg["text"] else {}))
         w.future.set_result(outcome)
         self._log_reply(w, outcome)
 

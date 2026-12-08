@@ -139,14 +139,15 @@ async def test_reply_for_another_devices_handoff_refused(hub):
         await tablet.ws.close()
 
 
-async def test_secret_text_in_reply_refused(setup):
+async def test_secret_lines_in_reply_are_hidden(setup):
     hub, device, client = setup
     hid = await open_handoff(client, device)
-    await send_reply(device, hid, "Sure. Your password: hunter2-secret")
+    await send_reply(device, hid, "Sure, here you go.\nYour password: hunter2-secret\nAnything else?")
     out = _data(await client.call_tool("chatgpt_reply", {"handoff_id": hid, "wait_seconds": 5}))
-    assert out["status"] == "refused" and "reply" not in out
+    assert out["reply"] == "Sure, here you go.\n[hidden]\nAnything else?"
+    assert "hunter2" not in str(out)
     [row] = hub.handoff.log.rows()
-    assert row["reply"] is None and row["fallback_reason"] == "secret_text_refused"
+    assert "hunter2" not in (row["reply"] or "")
 
 
 async def test_secret_prompt_never_reaches_the_device(setup):

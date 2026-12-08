@@ -297,3 +297,10 @@ def test_card_number_in_text_still_blocked_for_phone_tools():
     card = "4111 1111 1111 1111"
     args = {"number": number, "text": f"my card is {card}"}
     assert g.decide("send", "assistant", args=args, tool="phone.sms") == "block"
+
+
+def test_redact_lines_hides_only_secret_lines():
+    from aevora_shared.guardian import redact_lines
+    text = "Plan for Tuesday\nYour code: 482913\nMeeting at 1430"
+    assert redact_lines(text) == "Plan for Tuesday\n[hidden]\nMeeting at 1430"
+    assert redact_lines("nothing secret here") == "nothing secret here"

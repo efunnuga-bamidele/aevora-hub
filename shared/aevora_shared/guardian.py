@@ -79,6 +79,12 @@ def looks_secret(text):
                 or any(p.search(text) for p in OTP_PATTERNS))
 
 
+def redact_lines(text, mark="[hidden]"):
+    """Text with every line that looks secret replaced by mark. For long free text (a ChatGPT
+    reply) where refusing the whole text over one line would lose the rest."""
+    return "\n".join(mark if looks_secret(line) else line for line in text.split("\n"))
+
+
 def looks_secret_joined(*parts):
     """looks_secret over text shown in parts (a title and its text, a label and its value), joined by newlines."""
     return looks_secret("\n".join(p for p in parts if p))
