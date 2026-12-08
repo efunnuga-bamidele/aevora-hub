@@ -1,0 +1,258 @@
+package org.aevora.agent.link
+
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.aevora.agent.core.ActionRequest
+import org.aevora.agent.core.ActionResult
+import org.aevora.agent.core.Envelope
+import org.aevora.agent.core.EnvelopeType
+import org.aevora.agent.core.Heartbeat
+import org.aevora.agent.core.ProtocolException
+import org.aevora.agent.core.ReplayException
+import org.aevora.agent.core.ReplayGuard
+import org.aevora.agent.core.ReplayReason
+import org.aevora.agent.core.ResultStatus
+import org.aevora.agent.core.SignedKind
+import org.aevora.agent.core.Signer
+import org.aevora.agent.core.Signing
+import org.aevora.agent.guardian.Decision
+import org.aevora.agent.guardian.Guardian
+
+enum class LinkState { STOPPED, CONNECTING, CONNECTED, RECONNECTING }
+
+/** A [Scheduler] on one background thread. */
+class ExecutorScheduler(
+    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(),
+) : Scheduler {
+    override fun schedule(delayMs: Long, task: () -> Unit): Cancellable {
+        val future = executor.schedule(Runnable { task() }, delayMs, TimeUnit.MILLISECONDS)
+        return Cancellable { future.cancel(false) }
+    }
+
+    fun shutdown() {
+        executor.shutdownNow()
+    }
+}
+
+/**
+ * The paired device's link to its Hub: one WebSocket, reconnected with [Backoff]; a signed
+ * Heartbeat on connect and every [HEARTBEAT_MS]; each ActionRequest checked (Hub signature, this
+ * device, ReplayGuard, Guardian) and answered with a device-signed ActionResult. This slice runs
+ * only `device_status`; the kill switch ([kill]) closes everything and keeps it closed.
+ *
+ * Every callback carries the connection generation it belongs to; [stop] bumps it, so a late
+ * callback from a closed socket or a cancelled timer does nothing.
+ */
+class HubLink(
+    private val store: AgentStore,
+    private val signer: Signer,
+    private val keyPath: KeyPath,
+    private val guardian: Guardian,
+    private val sockets: SocketFactory,
+    private val scheduler: Scheduler,
+    private val clock: Clock,
+    private val status: DeviceStatusSource,
+    private val appVersion: String,
+    private val backoff: Backoff = Backoff(),
+    private val log: (String) -> Unit = {},
+    private val onState: (LinkState) -> Unit = {},
+) {
+    private val replay = ReplayGuard(clock = clock::now)
+    private var running = false
+    private var generation = 0
+    private var socket: LinkSocket? = null
+    private var heartbeatTimer: Cancellable? = null
+    private var reconnectTimer: Cancellable? = null
+
+    var state: LinkState = LinkState.STOPPED
+        private set
+
+    /** Connects unless the kill switch is on or the device is not paired; true if running. */
+    @Synchronized
+    fun start(): Boolean {
+        if (store.kill) {
+            log("kill switch is on: not starting")
+            return false
+        }
+        if (store.pairing == null) return false
+        if (running) return true
+        running = true
+        backoff.reset()
+        connect()
+        return running
+    }
+
+    /** The kill switch: persist kill=true, close the socket and void everything pending. */
+    @Synchronized
+    fun kill() {
+        store.kill = true
+        stop()
+    }
+
+    /** Closes the socket and voids timers and in-flight callbacks. */
+    @Synchronized
+    fun stop() {
+        running = false
+        generation++
+        heartbeatTimer?.cancel()
+        reconnectTimer?.cancel()
+        heartbeatTimer = null
+        reconnectTimer = null
+        socket?.close()
+        socket = null
+        setState(LinkState.STOPPED)
+    }
+
+    private fun setState(next: LinkState) {
+        if (state != next) {
+            state = next
+            onState(next)
+        }
+    }
+
+    private fun connect() {
+        val pairing = store.pairing ?: return stop()
+        if (store.kill) return stop()
+        val gen = ++generation
+        setState(if (state == LinkState.RECONNECTING) LinkState.RECONNECTING else LinkState.CONNECTING)
+        val opened = sockets.open(pairing.hubUrl, Listener(gen))
+        if (gen == generation && socket == null) socket = opened
+    }
+
+    private inner class Listener(private val gen: Int) : SocketListener {
+        override fun onOpen(socket: LinkSocket) {
+            synchronized(this@HubLink) { onOpenLocked(socket) }
+        }
+
+        private fun onOpenLocked(socket: LinkSocket) {
+            if (gen != generation) return socket.close()
+            this@HubLink.socket = socket
+            backoff.reset()
+            setState(LinkState.CONNECTED)
+            sendHeartbeat()
+            scheduleHeartbeat(gen)
+        }
+
+        override fun onMessage(text: String) {
+            synchronized(this@HubLink) { onMessageLocked(text) }
+        }
+
+        private fun onMessageLocked(text: String) {
+            if (gen != generation) return
+            val env = try {
+                Envelope.parse(text)
+            } catch (e: ProtocolException) {
+                return log("dropped frame: ${e.message}")
+            }
+            when (env.type) {
+                EnvelopeType.ACTION_REQUEST -> answer(env.msg)?.let {
+                    socket?.send(Envelope(EnvelopeType.ACTION_RESULT, it).encode())
+                }
+                EnvelopeType.ERROR -> log("hub error: ${env.msg["reason"]}")
+                else -> log("ignored ${env.type.id} frame")
+            }
+        }
+
+        override fun onClosed(reason: String) {
+            synchronized(this@HubLink) { onClosedLocked(reason) }
+        }
+
+        private fun onClosedLocked(reason: String) {
+            if (gen != generation) return
+            heartbeatTimer?.cancel()
+            socket = null
+            log("connection closed: $reason")
+            if (!running) return
+            setState(LinkState.RECONNECTING)
+            val delay = backoff.nextDelayMs()
+            reconnectTimer = scheduler.schedule(delay) {
+                synchronized(this@HubLink) { if (running && gen == generation) connect() }
+            }
+        }
+    }
+
+    private fun scheduleHeartbeat(gen: Int) {
+        heartbeatTimer = scheduler.schedule(HEARTBEAT_MS) {
+            synchronized(this@HubLink) {
+                if (running && gen == generation) {
+                    sendHeartbeat()
+                    scheduleHeartbeat(gen)
+                }
+            }
+        }
+    }
+
+    private fun preset(): String = store.preset?.takeIf { it in guardian.presetIds } ?: guardian.defaultPreset
+
+    private fun sendHeartbeat() {
+        val pairing = store.pairing ?: return
+        val hb = Heartbeat(
+            pairing.deviceId, clock.now(), store.nextSeq(), status.battery(), preset(), store.kill, appVersion,
+        )
+        socket?.send(Envelope(EnvelopeType.HEARTBEAT, Signing.sign(hb.toJson(), SignedKind.Heartbeat, signer)).encode())
+    }
+
+    /** The signed ActionResult for one ActionRequest, or null when it is dropped unanswered. */
+    internal fun answer(msg: JsonObject): JsonObject? {
+        val pairing = store.pairing ?: return null
+        if (!Signing.verify(msg, SignedKind.ActionRequest, pairing.hubPubkey)) {
+            log("dropped action request: hub signature does not verify")
+            return null
+        }
+        val req = try {
+            ActionRequest.fromJson(msg)
+        } catch (e: ProtocolException) {
+            log("dropped action request: ${e.message}")
+            return null
+        }
+        if (req.device != pairing.deviceId) {
+            log("dropped action request for another device")
+            return null
+        }
+        try {
+            replay.accept(req)
+        } catch (e: ReplayException) {
+            return when (e.reason) {
+                ReplayReason.REPLAYED -> null.also { log("dropped replayed action request ${req.id}") }
+                ReplayReason.EXPIRED -> result(req, ResultStatus.EXPIRED, reason("expired"))
+                else -> result(req, ResultStatus.BLOCKED, reason(e.reason.id))
+            }
+        }
+        val category = guardian.tools[req.tool]
+            ?: return result(req, ResultStatus.BLOCKED, reason("unknown tool"))
+        if (category != req.category) return result(req, ResultStatus.BLOCKED, reason("category does not match the tool"))
+        return when (guardian.decide(category, preset(), args = req.args, tool = req.tool)) {
+            Decision.BLOCK -> result(req, ResultStatus.BLOCKED, reason("blocked by the device guardian"))
+            Decision.ASK_FIRST -> result(req, ResultStatus.DENIED, reason("approval cards arrive in the next version"))
+            Decision.ALLOW ->
+                if (req.tool == DEVICE_STATUS) result(req, ResultStatus.DONE, deviceStatus())
+                else result(req, ResultStatus.BLOCKED, reason("not available yet"))
+        }
+    }
+
+    private fun deviceStatus(): JsonObject = JsonObject(
+        mapOf(
+            "battery" to (status.battery()?.let { JsonPrimitive(it) } ?: JsonNull),
+            "charging" to JsonPrimitive(status.charging()),
+            "wifi" to JsonPrimitive(status.wifi()),
+            "tailnet_reachable" to JsonPrimitive(status.tailnetReachable()),
+            "app_version" to JsonPrimitive(appVersion),
+            "key_path" to JsonPrimitive(keyPath.id),
+        ),
+    )
+
+    private fun reason(text: String) = JsonObject(mapOf("reason" to JsonPrimitive(text)))
+
+    private fun result(req: ActionRequest, status: ResultStatus, body: JsonElement): JsonObject =
+        Signing.sign(ActionResult(req.id, status, body, "android-${req.id}").toJson(), SignedKind.ActionResult, signer)
+
+    companion object {
+        const val HEARTBEAT_MS = 30_000L
+        const val DEVICE_STATUS = "device_status"
+    }
+}

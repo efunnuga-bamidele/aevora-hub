@@ -5,11 +5,13 @@ on:
     paths:
       - "android/**"
       - "shared/**"
+      - "tools/fakehub/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "android/**"
       - "shared/**"
+      - "tools/fakehub/**"
       - ".github/workflows/android.yml"
 
 permissions:
@@ -31,8 +33,33 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The end-to-end test (FakeHubE2ETest) pairs with this hub over loopback ws://, heartbeats,
+      # and answers the scripted device_status request; the hub records whether it verified.
+      - name: Start the fake hub (loopback, scripted)
+        working-directory: .
+        run: |
+          pip install --quiet .
+          mkdir -p .scratch
+          printf 'device_status {}\n' > .scratch/fakehub-ci-script.txt
+          nohup python tools/fakehub/fakehub.py --port 8765 --state-dir .scratch/fakehub-ci \
+            --script .scratch/fakehub-ci-script.txt > .scratch/fakehub-ci.log 2>&1 &
+          for i in $(seq 30); do test -f .scratch/fakehub-ci/pairing.json && exit 0; sleep 1; done
+          cat .scratch/fakehub-ci.log; exit 1
+
       - name: Unit tests and debug APK
+        env:
+          AEVORA_FAKEHUB_URL: ws://127.0.0.1:8765
+          AEVORA_FAKEHUB_STATE: ${{ github.workspace }}/.scratch/fakehub-ci
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Fake hub log
+        if: always()
+        working-directory: .
+        run: cat .scratch/fakehub-ci.log .scratch/fakehub-ci/results.jsonl || true
 
       - name: Shared files are packaged as assets
         run: |

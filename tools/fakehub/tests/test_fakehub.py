@@ -6,7 +6,7 @@ import pytest
 from websockets.asyncio.client import connect
 
 from aevora_shared import protocol as p
-from fakehub import PAIRING_SECONDS, FakeHub
+from fakehub import PAIRING_SECONDS, FakeHub, load_script, use_script
 
 
 class Clock:
@@ -255,3 +255,22 @@ async def test_fresh_higher_seq_accepted(hub):
         await wait_for(lambda: hub.last_seq.get(device.device_id) == 1)
         await device.heartbeat(seq=2, issued_at=int(hub.clock()) + 60)
         await wait_for(lambda: hub.last_seq.get(device.device_id) == 2)
+
+
+async def test_script_mode_sends_steps_after_first_heartbeat(hub, tmp_path):
+    script = tmp_path / "script.txt"
+    script.write_text("# CI\n\ndevice_status {}\nopen_app {\"app\": \"maps\"}\n")
+    use_script(hub, load_script(script))
+    payload = json.loads((tmp_path / "state" / "pairing.json").read_text())
+    async with FakeDevice(payload) as device:
+        await device.pair()
+        await device.heartbeat()
+        first = await device.answer_one()
+        second = await device.answer_one()
+        lines_path = tmp_path / "state" / "results.jsonl"
+        await wait_for(lambda: lines_path.exists() and len(lines_path.read_text().splitlines()) == 2)
+    lines = [json.loads(x) for x in lines_path.read_text().splitlines()]
+    assert [(first["tool"], first["args"]), (second["tool"], second["args"])] == [
+        ("device_status", {}), ("open_app", {"app": "maps"})]
+    assert [(x["device"], x["tool"], x["signature_ok"], x["result"]["status"]) for x in lines] == [
+        (device.device_id, "device_status", True, "done"), (device.device_id, "open_app", True, "done")]
