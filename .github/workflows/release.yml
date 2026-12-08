@@ -129,7 +129,10 @@ jobs:
             exit 1
           fi
           tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
-          "${tools}apksigner" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          # apksigner's exit status is the check; its certificate lines vary by version
+          # ("Signer #1 ..." or "Signer (minSdkVersion=...) ..."), so they are only printed.
+          "${tools}apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
+          grep -iE "certificate (DN|SHA-256)" "$RUNNER_TEMP/signers.txt" || cat "$RUNNER_TEMP/signers.txt"
           echo "APK=$apk" >> "$GITHUB_ENV"
 
       - name: Name the APK and write its checksum
