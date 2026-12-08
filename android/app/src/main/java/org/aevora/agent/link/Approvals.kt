@@ -15,6 +15,7 @@ import org.aevora.agent.guardian.Guardian
  * Approve works only while [lock] says the device is unlocked. It mints a single-use grant bound
  * to the request id, tool and exact args, and the action runs only if that grant still matches at
  * execution time. [voidAll] (the kill switch, or the agent stopping) clears every card and grant.
+ * While [halted] (the kill switch is on) no card is shown or approved and no granted action runs.
  *
  * Callbacks ([onChange], each request's run and reply) are made without holding this object's
  * lock, so they may call back into the link.
@@ -25,6 +26,7 @@ class Approvals(
     private val scheduler: Scheduler,
     private val clock: Clock,
     private val lock: DeviceLock,
+    private val halted: () -> Boolean = { false },
 ) {
     private class Pending(
         val req: ActionRequest,
@@ -48,7 +50,8 @@ class Approvals(
 
     /**
      * Shows or queues a card for [req], with [detail] as an extra line and [action] as its title
-     * (null: the tool's own); false when the queue is full (the caller answers "busy").
+     * (null: the tool's own); false when the queue is full (the caller answers "busy") or the
+     * kill switch is on.
      */
     fun submit(
         req: ActionRequest,
@@ -58,6 +61,7 @@ class Approvals(
         reply: (ToolOutcome) -> Unit,
     ): Boolean {
         synchronized(this) {
+            if (halted()) return false
             if (active != null && queue.size >= MAX_QUEUED) return false
             val now = clock.now()
             val deadline = minOf(req.expiresAt, now + MAX_WAIT_S)
@@ -78,7 +82,7 @@ class Approvals(
         val grant: Grant
         synchronized(this) {
             pending = active?.takeIf { it.req.id == requestId } ?: return false
-            if (!lock.unlocked()) return false
+            if (halted() || !lock.unlocked()) return false
             val now = clock.now()
             if (now >= pending.card.deadline) return false // its timer answers "no answer"
             pending.timer?.cancel()
@@ -118,10 +122,12 @@ class Approvals(
         voided.forEach { it.reply(ToolOutcome.reason(ResultStatus.DENIED, STOPPED)) }
     }
 
-    /** Runs [req] only if [grant] is live and bound to exactly its id, tool and args. */
-    internal fun runGranted(grant: Grant, req: ActionRequest, run: (ActionRequest) -> ToolOutcome): ToolOutcome =
-        if (grants.consume(grant, req.id, req.tool, req.args)) run(req)
-        else ToolOutcome.reason(ResultStatus.DENIED, GRANT_REFUSED)
+    /** Runs [req] only if [grant] is live and bound to exactly its id, tool and args, and the kill switch is off. */
+    internal fun runGranted(grant: Grant, req: ActionRequest, run: (ActionRequest) -> ToolOutcome): ToolOutcome = when {
+        !grants.consume(grant, req.id, req.tool, req.args) -> ToolOutcome.reason(ResultStatus.DENIED, GRANT_REFUSED)
+        halted() -> ToolOutcome.stopped()
+        else -> run(req)
+    }
 
     private fun timeout(pending: Pending) {
         synchronized(this) {

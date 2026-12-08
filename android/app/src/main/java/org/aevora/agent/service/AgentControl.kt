@@ -25,10 +25,16 @@ object AgentControl {
         return start(context)
     }
 
-    /** Kill switch: persist kill=true, void approval cards and grants, then stop the service (which closes the link). */
+    /**
+     * Kill switch: persist kill=true first (from then on no card is shown or approved, and an
+     * approved action in flight stops before it acts), stop the link before returning (no request
+     * is read after this), void approval cards and grants, then stop the service.
+     */
     fun kill(context: Context) {
-        app(context).store.kill = true
-        app(context).approvals.voidAll()
+        val app = app(context)
+        app.store.kill = true
+        app.linkSlot?.close()
+        app.approvals.voidAll()
         context.stopService(Intent(context, AgentService::class.java))
         refreshTile(context)
     }

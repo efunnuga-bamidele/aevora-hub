@@ -43,6 +43,7 @@ class AgentService : Service() {
         scheduler = worker
         val next = LinkSlot { makeLink(worker) }
         slot = next
+        app.linkSlot = next
         worker.schedule(0) { startLink(next) }
         return START_STICKY
     }
@@ -72,6 +73,7 @@ class AgentService : Service() {
 
     override fun onDestroy() {
         slot?.close() // waits for a start in progress, then stops that link
+        if (app.linkSlot === slot) app.linkSlot = null
         slot = null
         scheduler?.shutdown()
         scheduler = null

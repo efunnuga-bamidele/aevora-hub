@@ -182,6 +182,23 @@ class ApprovalFlowTest {
     }
 
     @Test
+    fun noCardIsShownOrApprovedOnceKilled() {
+        var killed = false
+        val gated = Approvals(guardian, grants, scheduler, clock, lock) { killed }
+        val ran = mutableListOf<String>()
+        val replies = mutableListOf<ToolOutcome>()
+        val run = { r: ActionRequest -> ran += r.id; ToolOutcome(ResultStatus.DONE, JsonObject(emptyMap())) }
+        assertTrue(gated.submit(req(), run) { replies += it })
+        killed = true // AgentControl.kill sets the flag before it stops the link
+        assertFalse(gated.approve("req-00000001"))
+        assertFalse(gated.submit(req(id = "req-00000002"), run) { replies += it })
+        killed = false
+        assertEquals(listOf("req-00000001"), listOfNotNull(gated.current()?.requestId))
+        assertEquals(emptyList<String>(), ran)
+        assertEquals(emptyList<ToolOutcome>(), replies)
+    }
+
+    @Test
     fun queueOverflowIsBusy() {
         for (i in 1..7) send(req(id = "req-0000000$i"))
         val r = results().single()

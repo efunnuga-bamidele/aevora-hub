@@ -18,6 +18,7 @@ import org.aevora.agent.link.Approvals
 import org.aevora.agent.link.Clock
 import org.aevora.agent.link.ExecutorScheduler
 import org.aevora.agent.link.FilesTool
+import org.aevora.agent.link.LinkSlot
 import org.aevora.agent.link.LinkState
 import org.aevora.agent.link.NotificationsTool
 import org.aevora.agent.link.Pairing
@@ -39,7 +40,7 @@ class AgentApplication : Application() {
 
     /** Approval cards and grants live as long as the process; the kill switch voids them. */
     val approvals: Approvals by lazy {
-        Approvals(guardian, Grants(KeystoreGrantKey(), Clock.SYSTEM::now), ExecutorScheduler(), Clock.SYSTEM, AndroidDeviceLock(this))
+        Approvals(guardian, Grants(KeystoreGrantKey(), Clock.SYSTEM::now), ExecutorScheduler(), Clock.SYSTEM, AndroidDeviceLock(this)) { store.kill }
             .also { it.onChange = { approvalNotifier.changed() } }
     }
     val approvalNotifier: ApprovalNotifier by lazy { ApprovalNotifier(this) { approvals.current() } }
@@ -48,6 +49,10 @@ class AgentApplication : Application() {
     val shareFolder by lazy { SafShareFolder(this, store) }
     val files by lazy { FilesTool(shareFolder) }
     val audit by lazy { FileAuditLog(File(filesDir, "audit.log")) }
+
+    /** The running service's link, so the kill switch can stop it at once (AgentControl.kill). */
+    @Volatile
+    var linkSlot: LinkSlot? = null
 
     /** The running link's state, for the screen and the tile. */
     val linkState = MutableStateFlow(LinkState.STOPPED)

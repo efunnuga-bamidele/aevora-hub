@@ -94,9 +94,11 @@ class FilesTool(private val share: ShareFolder) {
         }
     }
 
-    fun run(req: ActionRequest): ToolOutcome {
+    /** Runs [req] after checking it again; nothing is read, written or deleted once [halted] (the kill switch). */
+    fun run(req: ActionRequest, halted: () -> Boolean = { false }): ToolOutcome {
         val p = prepare(req)
         p.refused?.let { return it }
+        if (halted()) return ToolOutcome.stopped()
         val path = p.path!!
         return when (req.tool) {
             LIST_FILES -> listFiles(p.raw, path)

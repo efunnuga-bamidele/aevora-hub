@@ -57,6 +57,25 @@ class ScreenTools(
         return null
     }
 
+    /**
+     * The re-check right before a tool that is not a screen tool runs (files, notifications): refused
+     * while a sensitive app or the agent itself is in front, after waiting for the agent's own card
+     * to leave. Categories Guardian lets run in front of a sensitive app (`compute`) are not
+     * checked. With accessibility off the app in front is unknown, and these tools, which do not
+     * need accessibility, go on as Guardian decided.
+     */
+    fun checkFront(category: String): ToolOutcome? {
+        if (!guardian.blocksInSensitiveApp(category) || !port.enabled()) return null
+        port.settle()
+        val fg = port.foreground()
+        return when {
+            fg.isEmpty() -> null
+            sensitive(fg) -> ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
+            fg == selfPackage -> ToolOutcome.reason(ResultStatus.BLOCKED, OWN_SCREEN)
+            else -> null
+        }
+    }
+
     /** The target of `tap` or `type_text` on the screen now; `open_app` is refused here for an off-limits package. */
     fun aim(req: ActionRequest): Aim = when (req.tool) {
         TAP -> aimTap(req.args)
@@ -79,9 +98,10 @@ class ScreenTools(
 
     /**
      * Runs [req] after waiting for the agent's own card to leave the screen, re-checking the app
-     * in front against [expected] and the target against [expectedTarget] right before acting.
+     * in front against [expected], the target against [expectedTarget] and the kill switch
+     * ([halted]) right before acting.
      */
-    fun run(req: ActionRequest, expected: String, expectedTarget: String?): ToolOutcome {
+    fun run(req: ActionRequest, expected: String, expectedTarget: String?, halted: () -> Boolean = { false }): ToolOutcome {
         port.settle()
         check(req.tool, expected)?.let { return it }
         if (req.tool == TAP || req.tool == TYPE_TEXT) {
@@ -89,9 +109,10 @@ class ScreenTools(
             aim.refused?.let { return it }
             if (aim.target != expectedTarget) return ToolOutcome.reason(ResultStatus.DENIED, SCREEN_CHANGED)
         }
+        if (halted()) return ToolOutcome.stopped() // killed while the card or the settle wait was up
         return when (req.tool) {
             READ_SCREEN -> readScreen(expected)
-            SCREENSHOT -> screenshot(expected)
+            SCREENSHOT -> screenshot(expected, halted)
             OPEN_APP -> openApp(req.args)
             TAP -> tap(req.args)
             SCROLL -> scroll(req.args)
@@ -122,9 +143,10 @@ class ScreenTools(
     }
 
     /** Called right after [run]'s re-check, so nothing else runs between the check and the capture. */
-    private fun screenshot(fg: String): ToolOutcome {
+    private fun screenshot(fg: String, halted: () -> Boolean): ToolOutcome {
         val shot = port.capture(MAX_SIDE)
         check(SCREENSHOT, fg)?.let { return it } // another, a sensitive or an off-limits app came up while it was taken: discard it
+        if (halted()) return ToolOutcome.stopped() // killed while it was taken: discard it
         return when (shot) {
             is Capture.Failed -> ToolOutcome.reason(ResultStatus.ERROR, shot.reason)
             is Capture.Png -> ToolOutcome(

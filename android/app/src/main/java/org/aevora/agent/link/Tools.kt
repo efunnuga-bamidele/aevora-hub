@@ -11,6 +11,9 @@ import org.aevora.agent.guardian.Guardian
 data class ToolOutcome(val status: ResultStatus, val body: JsonElement) {
     companion object {
         fun reason(status: ResultStatus, text: String) = ToolOutcome(status, JsonObject(mapOf("reason" to JsonPrimitive(text))))
+
+        /** The kill switch went on before the action acted. */
+        fun stopped() = reason(ResultStatus.DENIED, Approvals.STOPPED)
     }
 }
 

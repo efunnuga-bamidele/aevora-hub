@@ -41,6 +41,23 @@ class FilesToolTest {
     private fun reason(o: ToolOutcome) = o.body.jsonObject.str("reason")
 
     @Test
+    fun nothingIsReadWrittenOrDeletedOnceKilled() {
+        val before = share.files.mapValues { it.value.toList() }
+        for (r in listOf(
+            req(FilesTool.LIST_FILES),
+            req(FilesTool.GET_FILE, "path" to s("notes.txt")),
+            req(FilesTool.PUT_FILE, "path" to s("new.txt"), "base64" to b64(byteArrayOf(1))),
+            req(FilesTool.PUT_FILE, "path" to s("notes.txt"), "base64" to b64(byteArrayOf(1)), "overwrite" to JsonPrimitive(true)),
+            req(FilesTool.DELETE_FILE, "path" to s("notes.txt")),
+        )) {
+            val o = tool.run(r) { true }
+            assertEquals(r.tool, ResultStatus.DENIED, o.status)
+            assertEquals(Approvals.STOPPED, reason(o))
+        }
+        assertEquals(before, share.files.mapValues { it.value.toList() })
+    }
+
+    @Test
     fun traversalAndAbsolutePathsAreRefusedBeforeTheFolderIsTouched() {
         val bad = listOf(
             "../x", "/etc/x", "a/../../x", "%2e%2e/x", "%2E%2E%2Fx", "a/%2e%2e/%2e%2e/x", "%252e%252e/x", "..", ".",

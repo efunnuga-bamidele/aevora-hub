@@ -143,6 +143,9 @@ class Guardian(taxonomyJson: String, private val picklist: () -> Set<String> = {
     fun screenOffLimits(tool: String, pkg: String): String? =
         offLimits.firstOrNull { tool in it.tools && it.packages.matcher(pkg).find() }?.reason
 
+    /** False for the categories the sensitive-app floor lets run with a sensitive app in front (`compute`). */
+    fun blocksInSensitiveApp(category: String): Boolean = category !in sensitiveAppBlockExcept
+
     /** Card numbers (Luhn-checked), IBANs, PINs and codes, one-time codes, API keys, private keys. */
     fun looksSecret(text: String): Boolean {
         val m = cardShape.matcher(text)
