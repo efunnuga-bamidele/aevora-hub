@@ -83,10 +83,13 @@ data class DeviceNotification(
     val key: String,
 )
 
+/** [NOT_STARTED]: access is granted but the listener service is unbound (seen on HyperOS). */
+enum class NotificationAccess { OFF, NOT_STARTED, ON }
+
 /** The device's active notifications (a NotificationListenerService on the device). */
 interface NotificationSource {
-    /** False until the owner turns on notification access for the agent. */
-    fun accessGranted(): Boolean
+    /** Whether the owner turned on notification access, and whether the reader service is bound. */
+    fun state(): NotificationAccess
     fun active(): List<DeviceNotification>
 }
 

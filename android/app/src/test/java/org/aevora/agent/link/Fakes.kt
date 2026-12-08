@@ -139,12 +139,17 @@ class FakeLock(var unlocked: Boolean = true, var secure: Boolean = true) : Devic
 
 class FakeNotifications(
     var granted: Boolean = true,
+    var started: Boolean = true,
     val items: MutableList<DeviceNotification> = mutableListOf(),
 ) : NotificationSource {
     /** Counts executions of list_notifications. */
     var reads = 0
 
-    override fun accessGranted() = granted
+    override fun state() = when {
+        !granted -> NotificationAccess.OFF
+        !started -> NotificationAccess.NOT_STARTED
+        else -> NotificationAccess.ON
+    }
     override fun active(): List<DeviceNotification> {
         reads++
         return items.toList()

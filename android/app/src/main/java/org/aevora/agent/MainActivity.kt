@@ -34,10 +34,12 @@ import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.aevora.agent.core.DeviceKind
 import org.aevora.agent.link.HubPairing
+import org.aevora.agent.link.NotificationAccess
 import org.aevora.agent.link.OkHttpSockets
 import org.aevora.agent.link.PairingClient
 import org.aevora.agent.link.PairingException
@@ -98,7 +100,7 @@ class MainActivity : ComponentActivity() {
         var picklistSeen by remember { mutableStateOf(true) }
         var editPicklist by remember { mutableStateOf(false) }
         var showChecklist by remember { mutableStateOf(false) }
-        var notificationAccess by remember { mutableStateOf(true) }
+        var notificationAccess by remember { mutableStateOf(NotificationAccess.ON) }
         var accessibility by remember { mutableStateOf(true) }
         var shareLabel by remember { mutableStateOf<String?>(null) }
         val linkState by app.linkState.collectAsState()
@@ -111,7 +113,7 @@ class MainActivity : ComponentActivity() {
             paired = p
             kill = k
             picklistSeen = withContext(Dispatchers.IO) { app.store.picklistSeen }
-            notificationAccess = NotificationService.accessGranted(this@MainActivity)
+            notificationAccess = NotificationService.state(this@MainActivity)
             accessibility = AgentAccessibilityService.turnedOn(this@MainActivity)
             shareLabel = withContext(Dispatchers.IO) { app.shareFolder.label() }
         }
@@ -242,7 +244,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }) { Text("Unpair") }
                 }
-                if (!notificationAccess) {
+                if (notificationAccess == NotificationAccess.NOT_STARTED) {
+                    Text("Notification access is on, but the reader has not started, so the Hub cannot list your notifications.")
+                    Button(onClick = {
+                        NotificationService.restart(this@MainActivity)
+                        scope.launch {
+                            delay(1_500)
+                            refresh()
+                        }
+                    }) { Text("Restart reader") }
+                }
+                if (notificationAccess == NotificationAccess.OFF) {
                     Text("Notification access is off, so the Hub cannot list your notifications.")
                     Button(onClick = { SettingsLinks.notificationAccess(this@MainActivity) }) { Text("Turn on notification access") }
                     Text(

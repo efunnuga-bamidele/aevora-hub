@@ -86,7 +86,7 @@ private fun installed(context: Context, packageName: String): Boolean = try {
 private fun gather(app: AgentApplication, hostsHub: Boolean): SetupFacts = SetupFacts(
     hostsHub = hostsHub,
     installed = SETUP_APPS.map { it.packageName }.filter { installed(app, it) }.toSet(),
-    notificationAccess = NotificationService.accessGranted(app),
+    notificationAccess = NotificationService.state(app),
     accessibility = AgentAccessibilityService.turnedOn(app),
     screenLockSecure = app.getSystemService(KeyguardManager::class.java).isDeviceSecure,
     batteryUnrestricted = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName),
@@ -152,6 +152,13 @@ fun ChecklistScreen(
         when (f) {
             is Fix.OpenStore -> if (!SettingsLinks.storePage(context, f.url)) message = "No app opens ${f.url}"
             Fix.NotificationAccess -> SettingsLinks.notificationAccess(context)
+            Fix.RestartReader -> {
+                NotificationService.restart(context)
+                scope.launch {
+                    delay(1_500)
+                    recheck++
+                }
+            }
             Fix.Accessibility -> SettingsLinks.accessibility(context)
             Fix.ScreenLock -> SettingsLinks.screenLock(context)
             Fix.BatterySettings -> SettingsLinks.batteryOptimisation(context)

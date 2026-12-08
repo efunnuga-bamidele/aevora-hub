@@ -1,6 +1,7 @@
 package org.aevora.agent.setup
 
 import org.aevora.agent.link.LinkState
+import org.aevora.agent.link.NotificationAccess
 
 /** A row's status light, with a word for it so colour is never the only signal. */
 enum class Light(val word: String) { GREEN("OK"), AMBER("Check"), RED("Fix") }
@@ -9,6 +10,7 @@ enum class Light(val word: String) { GREEN("OK"), AMBER("Check"), RED("Fix") }
 sealed interface Fix {
     data class OpenStore(val url: String) : Fix
     data object NotificationAccess : Fix
+    data object RestartReader : Fix
     data object Accessibility : Fix
     data object ScreenLock : Fix
     data object BatterySettings : Fix
@@ -47,7 +49,7 @@ val SETUP_APPS = listOf(
 data class SetupFacts(
     val hostsHub: Boolean,
     val installed: Set<String>,
-    val notificationAccess: Boolean,
+    val notificationAccess: NotificationAccess,
     val accessibility: Boolean,
     val screenLockSecure: Boolean,
     val batteryUnrestricted: Boolean,
@@ -82,15 +84,20 @@ fun appRows(f: SetupFacts): List<CheckRow> = SETUP_APPS
     }
 
 fun thisAppRows(f: SetupFacts): List<CheckRow> = listOf(
-    if (f.notificationAccess) CheckRow("notifications", "Notification access", Light.GREEN, "On")
-    else CheckRow("notifications", "Notification access", Light.RED, "Off: the Hub cannot list your notifications", "Turn on", Fix.NotificationAccess),
+    when (f.notificationAccess) {
+        NotificationAccess.ON -> CheckRow("notifications", "Notification access", Light.GREEN, "On")
+        NotificationAccess.NOT_STARTED ->
+            CheckRow("notifications", "Notification access", Light.AMBER, "On, but not started: the Hub cannot list your notifications", "Restart reader", Fix.RestartReader)
+        NotificationAccess.OFF ->
+            CheckRow("notifications", "Notification access", Light.RED, "Off: the Hub cannot list your notifications", "Turn on", Fix.NotificationAccess)
+    },
     if (f.accessibility) CheckRow("accessibility", "Accessibility service", Light.GREEN, "On")
     else CheckRow("accessibility", "Accessibility service", Light.RED, "Off: the Hub cannot read the screen, open apps, tap or type", "Turn on", Fix.Accessibility),
     if (f.screenLockSecure) CheckRow("screen_lock", "Screen lock", Light.GREEN, "PIN, pattern or password set")
     else CheckRow("screen_lock", "Screen lock", Light.RED, "No PIN, pattern or password: approval cards need one", "Set a screen lock", Fix.ScreenLock),
     if (f.batteryUnrestricted) CheckRow("battery", "Battery optimisation", Light.GREEN, "Not optimised: Android leaves the link running")
     else CheckRow("battery", "Battery optimisation", Light.AMBER, "Optimised: Android may pause the link", "Battery settings", Fix.BatterySettings),
-    if (f.picklistSeen) CheckRow("picklist", "Banking and payment apps", Light.GREEN, "Reviewed")
+    if (f.picklistSeen) CheckRow("picklist", "Banking and payment apps", Light.GREEN, "Reviewed", "Review", Fix.Picklist)
     else CheckRow("picklist", "Banking and payment apps", Light.AMBER, "Not reviewed yet", "Review", Fix.Picklist),
     if (f.pairedAs != null) CheckRow("paired", "Paired", Light.GREEN, "Paired as ${f.pairedAs}")
     else CheckRow("paired", "Paired", Light.RED, "Not paired with a Hub", "Pair", Fix.MainScreen),
