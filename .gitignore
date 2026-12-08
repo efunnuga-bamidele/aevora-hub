@@ -1,0 +1,27 @@
+# secrets and local config: never commit
+.env
+*.env
+!.env.example
+*.keystore
+*.jks
+local.properties
+config.local.*
+secrets/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Android / Gradle
+.gradle/
+build/
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# scratch
+.scratch/
