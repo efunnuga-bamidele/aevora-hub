@@ -55,11 +55,14 @@ async def test_device_tool_round_trip_through_mcp(hub, mcp):
     assert rows[0]["event"] == "tool_call" and rows[0]["request_id"] == req["id"]
 
 
-async def test_kill_refuses_every_tool(hub, mcp):
+async def test_kill_refuses_every_tool(tmp_path):
+    from aevora_hub.server import build_server
+    hub = make_hub(tmp_path / "s", lifetime=1)  # without the kill check this fails fast
+    await hub.link.start()
     device = await paired(hub)
     state.set_off(hub.state_dir, True)
     try:
-        async with Client(mcp) as client:
+        async with Client(build_server(hub)) as client:
             for name in EXPECTED:
                 args = {} if name in ("list_devices", "get_audit") else {"device": "phone"}
                 result = await client.call_tool(name, args, raise_on_error=False)
@@ -68,6 +71,7 @@ async def test_kill_refuses_every_tool(hub, mcp):
             await device.recv(timeout=0.2)  # nothing reached the device
     finally:
         await device.ws.close()
+        await hub.link.stop()
     state.set_off(hub.state_dir, False)
     assert not state.is_off(hub.state_dir)
 
