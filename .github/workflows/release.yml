@@ -121,18 +121,21 @@ jobs:
 
       - name: Check the signature
         run: |
-          apk=app/build/outputs/apk/release/app-release.apk
-          if [ ! -f "$apk" ]; then
+          dir=app/build/outputs/apk/release
+          echo "Release outputs:"; ls -la "$dir" || true
+          apk="$(find "$dir" -maxdepth 1 -name '*.apk' ! -name '*-unsigned.apk' | head -1)"
+          if [ -z "$apk" ]; then
             echo "::error::No signed release APK was built (only an unsigned one): check the four secrets."
             exit 1
           fi
           tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
           "${tools}apksigner" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          echo "APK=$apk" >> "$GITHUB_ENV"
 
       - name: Name the APK and write its checksum
         run: |
           mkdir -p ../dist
-          cp app/build/outputs/apk/release/app-release.apk "../dist/aevora-agent-$VERSION.apk"
+          cp "$APK" "../dist/aevora-agent-$VERSION.apk"
           cd ../dist && sha256sum "aevora-agent-$VERSION.apk" > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       - name: Publish the release
