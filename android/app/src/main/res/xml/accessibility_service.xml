@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Screen tools: tracks the app in front; reads the tree, takes a screenshot and acts only when a tool runs.
+<!-- Screen tools: reads the window list (the app in front) and the tree, takes a screenshot and acts only when a tool runs.
      flagRetrieveInteractiveWindows: the window list, so acting tools refuse while a system window is active. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/accessibility_description"

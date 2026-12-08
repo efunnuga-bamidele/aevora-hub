@@ -22,7 +22,8 @@ import org.aevora.agent.guardian.Guardian
  * the lock screen. The acting tools ([ACTING]) are also refused while the active window is a
  * system window ([ScreenPort.systemWindowActive]: the screen-capture consent, USB and VPN dialogs).
  * `tap` and `type_text` also refuse to act when their target no longer reads as it did on the
- * approval card.
+ * approval card. The app in front comes from the window list ([Front]); refusals about it, except
+ * the sensitive-app one, say what the device saw.
  *
  * Node ids are positions in `read_screen`'s list (pre-order, visible text, editable and password
  * nodes only, at most [MAX_NODES]). Password fields are never read or typed into; secret-looking
@@ -42,7 +43,10 @@ class ScreenTools(
     class Aim(val target: String?, val refused: ToolOutcome?)
 
     /** For Guardian's foregroundApp: the app in front, or "" while accessibility is off. */
-    fun foreground(): String = if (port.enabled()) port.foreground() else ""
+    fun foreground(): String = if (port.enabled()) front().pkg else ""
+
+    /** The app in front, from the window list as it is now ([Front.of]). */
+    private fun front(): Front = Front.of(port.windows())
 
     /**
      * The checks every screen tool passes: null when [tool] may go on. [expected] is the app that
@@ -50,13 +54,15 @@ class ScreenTools(
      */
     fun check(tool: String, expected: String? = null): ToolOutcome? {
         if (!port.enabled()) return ToolOutcome.reason(ResultStatus.ERROR, ACCESSIBILITY_OFF)
-        val fg = port.foreground()
-        if (fg.isEmpty()) return ToolOutcome.reason(ResultStatus.ERROR, FOREGROUND_UNKNOWN)
-        if (sensitive(fg)) return ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
-        if (fg == selfPackage) return ToolOutcome.reason(ResultStatus.BLOCKED, OWN_SCREEN)
-        guardian.screenOffLimits(tool, fg)?.let { return ToolOutcome.reason(ResultStatus.BLOCKED, it) }
+        val front = front()
+        val fg = front.pkg
+        if (fg.isEmpty()) return ToolOutcome.reason(ResultStatus.ERROR, seen(FOREGROUND_UNKNOWN, front.seen))
+        if (sensitive(front)) return ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
+        if (fg == selfPackage) return ToolOutcome.reason(ResultStatus.BLOCKED, seen(OWN_SCREEN, front.seen))
+        listOfNotNull(fg, front.alsoActive).firstNotNullOfOrNull { guardian.screenOffLimits(tool, it) }
+            ?.let { return ToolOutcome.reason(ResultStatus.BLOCKED, seen(it, front.seen)) }
         if (tool in ACTING && port.systemWindowActive()) return ToolOutcome.reason(ResultStatus.BLOCKED, SYSTEM_WINDOW)
-        if (expected != null && fg != expected) return ToolOutcome.reason(ResultStatus.DENIED, FOREGROUND_CHANGED)
+        if (expected != null && fg != expected) return ToolOutcome.reason(ResultStatus.DENIED, seen(FOREGROUND_CHANGED, front.seen))
         return null
     }
 
@@ -70,11 +76,11 @@ class ScreenTools(
     fun checkFront(category: String): ToolOutcome? {
         if (!guardian.blocksInSensitiveApp(category) || !port.enabled()) return null
         port.settle()
-        val fg = port.foreground()
+        val front = front()
         return when {
-            fg.isEmpty() -> null
-            sensitive(fg) -> ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
-            fg == selfPackage -> ToolOutcome.reason(ResultStatus.BLOCKED, OWN_SCREEN)
+            front.pkg.isEmpty() -> null
+            sensitive(front) -> ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND)
+            front.pkg == selfPackage -> ToolOutcome.reason(ResultStatus.BLOCKED, seen(OWN_SCREEN, front.seen))
             else -> null
         }
     }
@@ -88,7 +94,7 @@ class ScreenTools(
     fun checkSensitiveFront(category: String): ToolOutcome? {
         if (!guardian.blocksInSensitiveApp(category) || !port.enabled()) return null
         port.settle()
-        return if (sensitive(port.foreground())) ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND) else null
+        return if (sensitive(front())) ToolOutcome.reason(ResultStatus.BLOCKED, SENSITIVE_FOREGROUND) else null
     }
 
     /** The target of `tap` or `type_text` on the screen now; `open_app` is refused here for an off-limits package. */
@@ -139,6 +145,9 @@ class ScreenTools(
     }
 
     private fun sensitive(pkg: String) = guardian.isSensitiveApp(pkg, launcher.label(pkg))
+
+    /** The app in front, or an active window that is not the focused one, is sensitive. */
+    private fun sensitive(front: Front) = sensitive(front.pkg) || front.alsoActive?.let { sensitive(it) } == true
 
     private fun readScreen(fg: String): ToolOutcome {
         val (found, truncated) = collect(MAX_NODES)
@@ -340,5 +349,8 @@ class ScreenTools(
         const val NOT_EDITABLE = "not an editable field"
         const val NO_NODE = "no such node on the screen"
         const val ACTION_FAILED = "the action did not go through"
+
+        /** A refusal about the app in front, with what the device saw ([Front.seen]); never for a sensitive app. */
+        fun seen(reason: String, seen: String) = "$reason (seen: $seen)"
     }
 }

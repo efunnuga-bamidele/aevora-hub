@@ -94,7 +94,7 @@ class ScreenToolsTest {
             screen.front = "org.example.mail"
             val outcome = tools.run(r, "org.example.chat", aimed)
             assertEquals(r.tool, ResultStatus.DENIED, outcome.status)
-            assertEquals(ScreenTools.FOREGROUND_CHANGED, reason(outcome))
+            assertEquals(ScreenTools.seen(ScreenTools.FOREGROUND_CHANGED, "org.example.mail"), reason(outcome))
             screen.front = "org.example.chat"
         }
         nothingActed()
@@ -103,9 +103,78 @@ class ScreenToolsTest {
     @Test
     fun ownAppInFrontIsBlockedAndNeverOpened() {
         screen.front = "org.aevora.agent"
-        assertEquals(ScreenTools.OWN_SCREEN, reason(runNow(req("tap", "x" to n(10), "y" to n(10)))))
+        assertEquals(ScreenTools.seen(ScreenTools.OWN_SCREEN, "org.aevora.agent"), reason(runNow(req("tap", "x" to n(10), "y" to n(10)))))
         screen.front = "org.example.chat"
         assertEquals(ResultStatus.BLOCKED, runNow(req("open_app", "package" to s("org.aevora.agent"))).status)
+        nothingActed()
+    }
+
+    private fun window(id: Int, pkg: String, active: Boolean, focused: Boolean, cls: String = "", kind: WindowKind = WindowKind.APPLICATION) =
+        ScreenWindow(id, kind, active, focused, pkg, cls)
+
+    private val card = "org.aevora.agent.ui.ApprovalActivity"
+
+    @Test
+    fun anAgentWindowThatIsActiveButNotFocusedDoesNotBlockTheAppInFront() {
+        // The live bug: after a card was answered, the agent's window stayed the active one while Chrome had focus.
+        screen.windowList = listOf(
+            window(7, "org.aevora.agent", active = true, focused = false, cls = card),
+            window(6, "com.android.chrome", active = false, focused = true),
+        )
+        assertEquals("com.android.chrome", tools.foreground())
+        assertNull(tools.check("open_app"))
+        assertNull(tools.checkFront(guardian.tools.getValue("list_notifications")))
+        assertEquals(ResultStatus.DONE, tools.run(req("open_app", "package" to s("org.example.maps")), "com.android.chrome", null).status)
+        assertEquals(listOf("org.example.maps"), launcher.launched)
+    }
+
+    @Test
+    fun theHomeScreenIsTheLauncherNotAnOverlayOrTheAgent() {
+        screen.windowList = listOf(
+            window(2, "com.example.screenlock", active = true, focused = true, kind = WindowKind.ACCESSIBILITY_OVERLAY),
+            window(1, "com.android.systemui", active = false, focused = false, kind = WindowKind.SYSTEM),
+            window(5, "com.miui.home", active = false, focused = true),
+        )
+        assertEquals("com.miui.home", tools.foreground())
+        assertNull(tools.check("open_app"))
+    }
+
+    @Test
+    fun refusalsAboutTheAppInFrontSayWhatTheDeviceSaw() {
+        screen.windowList = listOf(window(7, "org.aevora.agent", active = true, focused = true, cls = card))
+        assertEquals("the Aevora Agent app is in front (seen: org.aevora.agent/ApprovalActivity)", reason(tools.check("open_app")!!))
+        assertEquals(
+            "the Aevora Agent app is in front (seen: org.aevora.agent/ApprovalActivity)",
+            reason(tools.checkFront(guardian.tools.getValue("list_notifications"))!!),
+        )
+        screen.windowList = listOf(window(1, "com.android.chrome", active = false, focused = false))
+        assertEquals("the app in front is unknown (seen: no focused or active window (1 listed))", reason(tools.check("open_app")!!))
+        screen.unreadable = true
+        assertEquals(ResultStatus.ERROR, tools.check("read_screen")!!.status)
+        assertEquals("the app in front is unknown (seen: window list unreadable)", reason(tools.check("read_screen")!!))
+        screen.unreadable = false
+        screen.windowList = listOf(window(1, "com." + "x".repeat(250), active = true, focused = true))
+        val changed = reason(tools.check("tap", "org.example.chat")!!)
+        assertTrue(changed, changed.startsWith(ScreenTools.FOREGROUND_CHANGED) && changed.length <= 200) // the protocol's reason limit
+        nothingActed()
+    }
+
+    @Test
+    fun anActiveSensitiveOrOffLimitsAppThatIsNotFocusedStillRefuses() {
+        screen.windowList = listOf(
+            window(7, "com.chase.bank", active = true, focused = false),
+            window(6, "com.android.chrome", active = false, focused = true),
+        )
+        assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(tools.check("read_screen")!!)) // never says which app
+        assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(tools.checkFront(guardian.tools.getValue("list_notifications"))!!))
+        screen.windowList = listOf(
+            window(7, "com.android.settings", active = true, focused = false),
+            window(6, "com.android.chrome", active = false, focused = true),
+        )
+        assertEquals(
+            ScreenTools.seen(ScreenTools.OFF_LIMITS_SETTINGS, "com.android.chrome; active: com.android.settings"),
+            reason(tools.check("tap")!!),
+        )
         nothingActed()
     }
 
@@ -222,10 +291,10 @@ class ScreenToolsTest {
         for (front in settingsFamily) {
             screen.front = front
             for (r in everyTool.filter { it.tool in setOf("tap", "scroll", "type_text") }) {
-                assertEquals("$front ${r.tool}", ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.check(r.tool)!!)) // decision time
+                assertEquals("$front ${r.tool}", ScreenTools.seen(ScreenTools.OFF_LIMITS_SETTINGS, front), reason(tools.check(r.tool)!!)) // decision time
                 val outcome = runNow(r) // execution re-check
                 assertEquals(ResultStatus.BLOCKED, outcome.status)
-                assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(outcome))
+                assertEquals(ScreenTools.seen(ScreenTools.OFF_LIMITS_SETTINGS, front), reason(outcome))
             }
             assertNull(tools.check("read_screen")) // reading Settings is fine
             assertNull(tools.check("back"))
@@ -258,11 +327,11 @@ class ScreenToolsTest {
         for (front in listOf("com.android.systemui", "com.android.keyguard")) {
             screen.front = front
             for (tool in listOf("read_screen", "screenshot")) {
-                assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, reason(tools.check(tool)!!))
+                assertEquals(ScreenTools.seen(ScreenTools.OFF_LIMITS_SYSTEM_UI, front), reason(tools.check(tool)!!))
             }
             val outcome = runNow(req("read_screen"))
             assertEquals(ResultStatus.BLOCKED, outcome.status)
-            assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, reason(outcome))
+            assertEquals(ScreenTools.seen(ScreenTools.OFF_LIMITS_SYSTEM_UI, front), reason(outcome))
         }
         assertEquals(0, title.textReads)
         assertEquals(0, screen.captures)
@@ -287,8 +356,8 @@ class ScreenToolsTest {
         )) {
             screen.front = front
             for (r in everyTool.filter { it.tool in setOf("tap", "scroll", "type_text") }) {
-                assertEquals("$front ${r.tool}", ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.check(r.tool)!!))
-                assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(runNow(r)))
+                assertEquals("$front ${r.tool}", ScreenTools.seen(ScreenTools.OFF_LIMITS_SETTINGS, front), reason(tools.check(r.tool)!!))
+                assertEquals(ScreenTools.seen(ScreenTools.OFF_LIMITS_SETTINGS, front), reason(runNow(r)))
             }
             val open = req("open_app", "package" to s(front))
             assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.aim(open).refused!!))
