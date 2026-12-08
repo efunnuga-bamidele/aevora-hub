@@ -10,6 +10,7 @@ import org.aevora.agent.core.BcSigner
 import org.aevora.agent.core.Envelope
 import org.aevora.agent.core.EnvelopeType
 import org.aevora.agent.core.Fixtures
+import org.aevora.agent.core.KeystoreLikeSigner
 import org.aevora.agent.core.ResultStatus
 import org.aevora.agent.core.SignedKind
 import org.aevora.agent.core.Signing
@@ -17,6 +18,7 @@ import org.aevora.agent.guardian.Grants
 import org.aevora.agent.guardian.Guardian
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,7 +26,8 @@ import org.junit.Test
 /** `screenshot` on its own and through [HubLink] and the approval cards. */
 class ScreenshotTest {
     private val hubKey = BcSigner.generate()
-    private val deviceKey = BcSigner.generate()
+    /** Like the phone's Keystore key: refuses to sign more than 16 KiB. */
+    private val deviceKey = KeystoreLikeSigner()
     private val store = AgentStore(MemoryKv()).apply {
         savePairing(HubPairing("wss://hub.example.ts.net", Signing.publicB64(hubKey), "dev-a1b2"))
         picklistSeen = true
@@ -35,12 +38,13 @@ class ScreenshotTest {
     private val scheduler = ManualScheduler()
     private val sockets = FakeSockets()
     private val approvals = Approvals(guardian, Grants(SoftGrantKey()) { clock.now }, scheduler, clock, FakeLock())
+    private val audit = MemoryAudit()
     private val screen = FakeScreen()
     private val tools = ScreenTools(guardian, screen, FakeLauncher(mapOf("org.example.chat" to "Chat")), "org.aevora.agent")
     private val link = HubLink(
         store, deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, FakeStatus(), "0.1.0-test",
         approvals, NotificationsTool(guardian, FakeNotifications()), tools, FilesTool(MemoryShare()),
-        MemoryAudit(), Backoff(random = Random(7)),
+        audit, Backoff(random = Random(7)),
     ).also { it.start() }
     private var nextId = 1
 
@@ -52,7 +56,10 @@ class ScreenshotTest {
     }
 
     private fun results(): List<ActionResult> = sockets.last.frames().filter { it.type == EnvelopeType.ACTION_RESULT }
-        .map { ActionResult.fromJson(it.msg) }
+        .map {
+            assertTrue(Signing.verify(it.msg, SignedKind.ActionResult, Signing.publicB64(deviceKey)))
+            ActionResult.fromJson(it.msg)
+        }
 
     private fun ActionResult.reason() = result.jsonObject.str("reason")
 
@@ -157,6 +164,59 @@ class ScreenshotTest {
         val r = results().single()
         assertEquals(ResultStatus.ERROR, r.status)
         assertEquals("the app in front does not allow screenshots", r.reason())
+    }
+
+    /** The POCO X7 crash (0.1.4): a ~1 MB screenshot result went whole to the Keystore signer. */
+    @Test
+    fun aLargeScreenshotIsSignedV2AndTheKeystoreSeesAtMost64Bytes() {
+        val png = Random(3).nextBytes(1024 * 1024)
+        screen.shot = Capture.Png(png, 576, 1280)
+        val id = send()
+        deviceKey.inputs.clear()
+        assertTrue(approvals.approve(id))
+        val r = results().single()
+        assertEquals(ResultStatus.DONE, r.status)
+        assertArrayEquals(png, Base64.getDecoder().decode(r.result.jsonObject.str("png_base64")))
+        assertTrue(deviceKey.inputs.toString(), deviceKey.inputs.isNotEmpty() && deviceKey.inputs.all { it <= 64 })
+        assertNull(store.lastError)
+    }
+
+    @Test
+    fun aToolThatThrowsIsAnsweredErrorNamingOnlyTheClass() {
+        screen.onCapture = { throw IllegalStateException("private screen text") }
+        clock.now += 5
+        val id = send()
+        assertTrue(approvals.approve(id)) // nothing escapes to the card's worker thread
+        val r = results().single()
+        assertEquals(ResultStatus.ERROR, r.status)
+        assertEquals("the device could not answer (IllegalStateException)", r.reason())
+        assertFalse(sockets.last.sent.any { "private screen text" in it })
+        assertEquals(LastError(clock.now, "screenshot", "IllegalStateException"), store.lastError)
+        assertEquals("error: the device could not answer (IllegalStateException)", audit.rows.last().outcome)
+    }
+
+    @Test
+    fun aResultTheKeystoreRefusesIsAnsweredWithASmallSignedError() {
+        val id = send()
+        deviceKey.refuseNext = 1 // the screenshot's result; the error after it signs
+        assertTrue(approvals.approve(id))
+        val r = results().single()
+        assertEquals(ResultStatus.ERROR, r.status)
+        assertEquals("the device could not answer (SignatureException)", r.reason())
+        assertEquals("screenshot", store.lastError!!.tool)
+        assertEquals("SignatureException", store.lastError!!.exception)
+        assertEquals(1, screen.captures)
+    }
+
+    @Test
+    fun whenNotEvenTheErrorCanBeSignedTheAnswerIsDroppedWithoutACrash() {
+        val id = send()
+        deviceKey.broken = true
+        assertTrue(approvals.approve(id))
+        assertEquals(emptyList<ActionResult>(), results())
+        assertEquals(LastError(clock.now, "screenshot", "SignatureException"), store.lastError)
+        store.lastError = null
+        assertNull(store.lastError)
     }
 
     @Test

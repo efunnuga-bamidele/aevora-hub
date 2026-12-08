@@ -14,6 +14,17 @@ data class ToolOutcome(val status: ResultStatus, val body: JsonElement) {
 
         /** The kill switch went on before the action acted. */
         fun stopped() = reason(ResultStatus.DENIED, Approvals.STOPPED)
+
+        /**
+         * Running an action or building, signing or sending its answer threw [t]: an ERROR naming
+         * only the exception's class, never its message (which may carry content).
+         */
+        fun failed(t: Throwable) = reason(ResultStatus.ERROR, couldNotAnswer(exceptionName(t)))
+
+        fun couldNotAnswer(exceptionName: String) = "the device could not answer ($exceptionName)"
+
+        /** The exception's simple class name, e.g. `SignatureException`. */
+        fun exceptionName(t: Throwable): String = t.javaClass.simpleName.ifEmpty { t.javaClass.name.substringAfterLast('.') }
     }
 }
 

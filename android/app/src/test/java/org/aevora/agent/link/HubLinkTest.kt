@@ -41,7 +41,12 @@ class HubLinkTest {
     private val notes = FakeNotifications()
     private val audit = MemoryAudit()
 
-    private fun link(sockets: SocketFactory = this.sockets, kv: KeyValueStore = this.kv, screen: ScreenPort = FakeScreen(on = false)) = HubLink(
+    private fun link(
+        sockets: SocketFactory = this.sockets,
+        kv: KeyValueStore = this.kv,
+        screen: ScreenPort = FakeScreen(on = false),
+        status: DeviceStatusSource = this.status,
+    ) = HubLink(
         AgentStore(kv), deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, status, "0.1.0-test",
         approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, screen, FakeLauncher(), "org.aevora.agent"), FilesTool(MemoryShare()),
         audit, Backoff(random = Random(7)),
@@ -67,6 +72,39 @@ class HubLinkTest {
             assertTrue(Signing.verify(it.msg, SignedKind.Heartbeat, Signing.publicB64(deviceKey)))
             Heartbeat.fromJson(it.msg)
         }
+
+    /** A tool that runs at once (no card) and throws: answered ERROR on the socket, nothing escapes. */
+    @Test
+    fun aToolThatThrowsWithoutACardIsAnsweredError() {
+        val throwing = object : DeviceStatusSource {
+            override fun battery() = 50
+            override fun charging(): Boolean = throw UnsupportedOperationException("battery service text")
+            override fun wifi() = true
+            override fun tailnetReachable() = true
+        }
+        link(status = throwing).start()
+        sockets.last.receive(request())
+        val r = ActionResult.fromJson(sockets.last.results().single())
+        assertTrue(Signing.verify(sockets.last.results().single(), SignedKind.ActionResult, Signing.publicB64(deviceKey)))
+        assertEquals(ResultStatus.ERROR, r.status)
+        assertEquals("the device could not answer (UnsupportedOperationException)", r.result.jsonObject.str("reason"))
+        assertFalse(sockets.last.sent.any { "battery service text" in it })
+        assertEquals(LastError(clock.now, "device_status", "UnsupportedOperationException"), store.lastError)
+    }
+
+    /** The device's own messages are signed scheme v2 (their legacy signature would differ). */
+    @Test
+    fun deviceMessagesAreSignedV2() {
+        link().start()
+        sockets.last.receive(request())
+        val hb = sockets.last.frames().first { it.type == EnvelopeType.HEARTBEAT }.msg
+        val result = sockets.last.results().single()
+        for ((msg, kind) in listOf(hb to SignedKind.Heartbeat, result to SignedKind.ActionResult)) {
+            val canonical = org.aevora.agent.core.CanonicalJson.encode(msg, kind.sigField)
+            val v2 = Signing.b64uEncode(deviceKey.sign(Signing.v2Bytes(canonical)))
+            assertEquals(kind.name, v2, msg.str(kind.sigField))
+        }
+    }
 
     @Test
     fun signedHeartbeatOnConnectAndEvery30s() {

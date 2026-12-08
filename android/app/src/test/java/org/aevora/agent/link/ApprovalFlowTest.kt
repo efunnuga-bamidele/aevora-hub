@@ -63,6 +63,21 @@ class ApprovalFlowTest {
 
     private fun ActionResult.reason() = result.jsonObject.str("reason")
 
+    /** approve runs on the card's worker thread: a run or a reply that throws never escapes it. */
+    @Test
+    fun approveNeverThrows() {
+        val replies = mutableListOf<ToolOutcome>()
+        val r1 = req("req-00000071")
+        assertTrue(approvals.submit(r1, { throw OutOfMemoryError("big") }) { replies += it })
+        assertTrue(approvals.approve(r1.id))
+        assertEquals(listOf(ToolOutcome.reason(ResultStatus.ERROR, "the device could not answer (OutOfMemoryError)")), replies)
+
+        val r2 = req("req-00000072")
+        assertTrue(approvals.submit(r2, { ToolOutcome(ResultStatus.DONE, JsonObject(emptyMap())) }) { throw IllegalStateException("socket") })
+        assertTrue(approvals.approve(r2.id))
+        assertNull(approvals.current())
+    }
+
     @Test
     fun askFirstShowsACardAndAnswersNothingYet() {
         send(req())

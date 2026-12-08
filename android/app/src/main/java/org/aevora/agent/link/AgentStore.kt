@@ -7,6 +7,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.aevora.agent.guardian.FullControlCard
 
+/**
+ * The last action the device could not answer normally (a tool or its reply threw): when (Unix
+ * seconds), which tool, and the exception's class. Never args, content or the exception message.
+ */
+data class LastError(val at: Long, val tool: String, val exception: String)
+
 /** What pairing stored: the Hub to dial, the Hub key to trust, and our id there. */
 data class HubPairing(val hubUrl: String, val hubPubkey: String, val deviceId: String)
 
@@ -93,6 +99,21 @@ class AgentStore(private val kv: KeyValueStore) {
         @Synchronized get() = kv.getLong(LINK_STARTED_AT)
         @Synchronized set(value) = if (value == null) kv.remove(listOf(LINK_STARTED_AT)) else kv.putLong(LINK_STARTED_AT, value)
 
+    /** Shown on the main screen until the owner clears it (null clears it). Kept across unpairing. */
+    var lastError: LastError?
+        @Synchronized get() {
+            val at = kv.getLong(LAST_ERROR_AT) ?: return null
+            val tool = kv.getString(LAST_ERROR_TOOL) ?: return null
+            val exception = kv.getString(LAST_ERROR_CLASS) ?: return null
+            return LastError(at, tool, exception)
+        }
+        @Synchronized set(value) {
+            if (value == null) return kv.remove(listOf(LAST_ERROR_AT, LAST_ERROR_TOOL, LAST_ERROR_CLASS))
+            kv.putLong(LAST_ERROR_AT, value.at)
+            kv.putString(LAST_ERROR_TOOL, value.tool)
+            kv.putString(LAST_ERROR_CLASS, value.exception)
+        }
+
     /** The next Heartbeat seq, persisted before it is used so a restart never repeats one. */
     @Synchronized
     fun nextSeq(): Long {
@@ -115,5 +136,8 @@ class AgentStore(private val kv: KeyValueStore) {
         const val FULL_CONTROL_DAILY_LIMIT = "full_control_daily_limit"
         const val HOSTS_HUB = "hosts_hub"
         const val CHECKLIST_SEEN = "setup_checklist_seen"
+        const val LAST_ERROR_AT = "last_error_at"
+        const val LAST_ERROR_TOOL = "last_error_tool"
+        const val LAST_ERROR_CLASS = "last_error_class"
     }
 }
