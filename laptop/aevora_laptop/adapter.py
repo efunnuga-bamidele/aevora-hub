@@ -104,9 +104,9 @@ async def pair(paths, config, payload_text):
         payload = json.loads(payload_text)
         p.validate(payload, "PairingPayload")
     except (ValueError, p.ProtocolError) as exc:
-        raise PairingError("that is not a pairing payload from the Hub admin page") from exc
+        raise PairingError("that is not a pairing payload from the Hub host (aevora-hub pair)") from exc
     if payload["expires_at"] <= time.time():
-        raise PairingError("the pairing code has expired: show a new one on the Hub admin page")
+        raise PairingError("the pairing code has expired: run aevora-hub pair on the Hub host for a new one")
     key = store.load_or_create_key(paths)
     mine = p.public_b64(key)
     req = p.sign({"device_name": config.device_name, "device_kind": "laptop",
