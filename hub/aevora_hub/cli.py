@@ -175,6 +175,14 @@ def build_hub(cfg):
     return Hub(cfg.state_dir, devices, audit, link)
 
 
+def uvicorn_config(app, port):
+    """No access log and warnings only: an access line would put the OAuth callback's ?code=
+    (and the rest of every request line) into the Termux log."""
+    import uvicorn
+    return uvicorn.Config(app, host=cfgmod.LOOPBACK, port=port, log_level="warning",
+                          access_log=False)
+
+
 async def serve(cfg, no_auth):
     import uvicorn
 
@@ -196,7 +204,7 @@ async def serve(cfg, no_auth):
     mcp = build_server(hub, auth=auth)
     mcp_app = mcp.http_app(path="/mcp", allowed_hosts=[h for h in [cfg.public_host] if h])
     admin_app = build_admin(hub, ["127.0.0.1", "localhost"] + ([cfg.admin_host] if cfg.admin_host else []))
-    servers = [_Server(uvicorn.Config(app, host=cfgmod.LOOPBACK, port=port, log_level="info"))
+    servers = [_Server(uvicorn_config(app, port))
                for app, port in ((mcp_app, cfg.mcp_port), (admin_app, cfg.admin_port))]
     await hub.link.start()
     from .handoff import purge_daily

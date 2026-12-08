@@ -162,7 +162,7 @@ else
 fi
 
 configured=1
-if grep -qE 'example-tailnet|your-github-login' "$CONFIG"; then
+if grep -qE 'example-tailnet|your-github-login|allowed_github_ids = \[0\]' "$CONFIG"; then
     configured=0
 fi
 if ! grep -qE '^[[:space:]]*client_secret[[:space:]]*=' "$SECRETS" \
