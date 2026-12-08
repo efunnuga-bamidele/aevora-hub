@@ -11,6 +11,8 @@ pairs devices with one-time codes (10 minutes), keeps paired device public keys 
     devices                               list paired devices
     quit
 
+With --script FILE it reads no stdin: see use_script (used by the Android CI end-to-end test).
+
 It does not apply the Guardian: it sends whatever you ask, so the device's own floors can be
 tested. It prints what the reference policy would decide, for comparison.
 """
@@ -49,7 +51,9 @@ class FakeHub:
         self.heartbeats = {}  # device_id -> last Heartbeat
         self.last_seq = {}    # device_id -> seq of the last accepted Heartbeat (memory only)
         self.pending = {}     # request id -> (device_id, Future)
+        self._tasks = set()
         self.server = None
+        self.on_link = None   # async callback(device_id) after a connection's first Heartbeat
 
     # --- state -------------------------------------------------------------------------------
     def _load_key(self):
@@ -128,6 +132,7 @@ class FakeHub:
 
     async def _handler(self, ws):
         device = None
+        announced = False
         try:
             async for text in ws:
                 try:
@@ -154,6 +159,11 @@ class FakeHub:
                     self.heartbeats[device] = msg
                     self.log(f"heartbeat {device}: battery {msg['battery']} preset "
                              f"{msg['preset']} kill {msg['kill']} app {msg['app_version']}")
+                    if self.on_link and not announced:
+                        announced = True
+                        task = asyncio.create_task(self.on_link(device))
+                        self._tasks.add(task)
+                        task.add_done_callback(self._tasks.discard)
                 elif kind == "action_result" and device is not None:
                     entry = self.pending.get(msg["id"])
                     if entry is None or entry[0] != device:
@@ -259,6 +269,35 @@ async def command_loop(hub):
             print("commands: send <device_id> <tool> <json-args> | pair | devices | quit")
 
 
+def load_script(path):
+    """Lines of `<tool> <json-args>`; blank lines and # comments skipped."""
+    steps = []
+    for line in Path(path).read_text().splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            tool, _, args = line.strip().partition(" ")
+            steps.append((tool, json.loads(args or "{}")))
+    return steps
+
+
+def use_script(hub, steps):
+    """Non-interactive mode (CI): write the pairing payload to <state-dir>/pairing.json; after each
+    connection's first Heartbeat send every step and append one line per result to
+    <state-dir>/results.jsonl: {device, tool, result, signature_ok}."""
+    (hub.state_dir / "pairing.json").write_text(json.dumps(hub.new_pairing()))
+
+    async def on_link(device_id):
+        for tool, args in steps:
+            try:
+                result, ok = await hub.send(device_id, tool, args)
+            except (LookupError, TimeoutError, ConnectionClosed) as exc:
+                result, ok = {"error": repr(exc)}, False
+            with open(hub.state_dir / "results.jsonl", "a") as out:
+                out.write(json.dumps({"device": device_id, "tool": tool, "result": result,
+                                      "signature_ok": ok}) + "\n")
+
+    hub.on_link = on_link
+
+
 def _is_loopback(host):
     try:
         return ipaddress.ip_address(host).is_loopback
@@ -276,7 +315,11 @@ async def _run(args):
     print(f"fake hub listening on {hub.url}; state in {hub.state_dir}", flush=True)
     show_pairing(hub.new_pairing())
     try:
-        await command_loop(hub)
+        if args.script:
+            use_script(hub, load_script(args.script))
+            await asyncio.Event().wait()  # runs until the process is stopped
+        else:
+            await command_loop(hub)
     finally:
         await hub.stop()
 
@@ -288,6 +331,8 @@ def main(argv=None):
     parser.add_argument("--state-dir", default=".scratch/fakehub")
     parser.add_argument("--tls-cert", help="certificate chain (PEM) to serve wss://")
     parser.add_argument("--tls-key", help="private key (PEM) for --tls-cert")
+    parser.add_argument("--script", help="file of `<tool> <json-args>` lines to send to each "
+                        "device after its first heartbeat; no stdin (see use_script)")
     args = parser.parse_args(argv)
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key go together")
