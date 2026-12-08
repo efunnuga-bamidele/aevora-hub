@@ -34,6 +34,11 @@ CARD_SHAPE = _compile(_SECRET["card_shape"])
 IBAN = _compile(_SECRET["iban"])
 SECRET_WORD = _compile(_SECRET["secret_word"])
 CREDENTIAL = _compile(_SECRET["credential"])
+OTP_PATTERNS = tuple(_compile(spec) for spec in _SECRET["otp_patterns"]["patterns"])
+
+# (package pattern, tools, reason) per rule: Android screens the screen tools may not use.
+SCREEN_OFF_LIMITS = tuple((_compile(r["packages"]), frozenset(r["tools"]), r["reason"])
+                          for r in TAXONOMY["screen_off_limits"]["rules"])
 
 
 def tier(category):
@@ -47,6 +52,14 @@ def is_sensitive_app(app_id, name=""):
             or bool(SENSITIVE_APP_NAME.search(app_id)) or bool(SENSITIVE_APP_NAME.search(name or "")))
 
 
+def screen_off_limits(tool, package):
+    """Why `tool` may not run with `package` in front (or, for open_app, as its target), or None."""
+    for packages, tools, reason in SCREEN_OFF_LIMITS:
+        if tool in tools and packages.search(package or ""):
+            return reason
+    return None
+
+
 def _luhn(digits):
     total = 0
     for i, d in enumerate(reversed(digits)):
@@ -56,13 +69,19 @@ def _luhn(digits):
 
 
 def looks_secret(text):
-    """Card numbers (Luhn-checked), IBANs, PINs and codes, API keys, private keys."""
+    """Card numbers (Luhn-checked), IBANs, PINs and codes, one-time codes, API keys, private keys."""
     lo, hi = _SECRET["card_digits"]["min"], _SECRET["card_digits"]["max"]
     for m in CARD_SHAPE.finditer(text):
         digits = re.sub(r"\D", "", m.group())
         if lo <= len(digits) <= hi and _luhn(digits):
             return True
-    return bool(IBAN.search(text) or SECRET_WORD.search(text) or CREDENTIAL.search(text))
+    return bool(IBAN.search(text) or SECRET_WORD.search(text) or CREDENTIAL.search(text)
+                or any(p.search(text) for p in OTP_PATTERNS))
+
+
+def looks_secret_joined(*parts):
+    """looks_secret over text shown in parts (a title and its text, a label and its value), joined by newlines."""
+    return looks_secret("\n".join(p for p in parts if p))
 
 
 def _strings(value):

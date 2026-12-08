@@ -67,6 +67,22 @@ the last accepted `seq` per paired device and refuses a Heartbeat whose `seq` is
 whose `issued_at` is more than 60 s from the Hub clock in either direction. A device must send a
 higher `seq` each time (it may restart from a persisted counter, never from a lower one).
 
+## ActionRequest refusals
+
+The device's replay guard (`ReplayGuard`, same rules in Python and Kotlin) checks every signed
+ActionRequest for this device before Guardian sees it, in this order:
+
+| Reason | When | Device answers |
+| --- | --- | --- |
+| `lifetime` | `expires_at - issued_at` is negative or above 120 s | `blocked`, reason `lifetime` |
+| `future` | `issued_at` is more than 60 s ahead of the device clock (the same 60 s a Heartbeat may be off the Hub clock) | `blocked`, reason `future` |
+| `expired` | the device clock has reached `expires_at` | `expired`, reason `expired` |
+| `before_link_start` | `issued_at` is more than 5 s before the current link session started (the device persists that time; ids seen before a restart are forgotten, so older requests are not run) | `blocked`, reason `before_link_start` |
+| `replayed` | the id was already accepted and has not expired | nothing: dropped unanswered |
+| `full` | 4096 unexpired ids are remembered | `blocked`, reason `full` |
+
+A Hub that sees `future` or `before_link_start` should check its clock and issue a fresh request.
+
 ## Pairing binding
 
 PairAccept is `{device_id, device_pubkey, device_name, hub_sig}`; the last two echo what the Hub

@@ -132,6 +132,21 @@ class FilesFlowTest {
     }
 
     @Test
+    fun overwriteAlwaysAsksEvenWhereThePresetAllowsFileWrite() {
+        store.preset = "autopilot" // file_write (tier 2) runs without a card
+        send("put_file", "path" to s("new.txt"), "base64" to b64(byteArrayOf(1)))
+        assertEquals(ResultStatus.DONE, results().single().status) // a new file: no card
+        assertNull(approvals.current())
+        val id = send("put_file", "path" to s("notes.txt"), "base64" to b64("new".toByteArray()), "overwrite" to JsonPrimitive(true))
+        assertEquals(id, approvals.current()?.requestId)
+        assertEquals(1, results().size)
+        assertArrayEquals("old notes".toByteArray(), share.files["notes.txt"])
+        assertTrue(approvals.approve(id))
+        assertEquals(ResultStatus.DONE, results().last().status)
+        assertArrayEquals("new".toByteArray(), share.files["notes.txt"])
+    }
+
+    @Test
     fun aFileThatAppearedWhileTheCardWaitedIsNotReplaced() {
         val id = send("put_file", "path" to s("fresh.txt"), "base64" to b64("mine".toByteArray()))
         share.files["fresh.txt"] = "theirs".toByteArray()

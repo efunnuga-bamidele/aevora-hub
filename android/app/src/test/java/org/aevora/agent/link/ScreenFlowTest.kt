@@ -39,9 +39,12 @@ class ScreenFlowTest {
     private val field = FakeNode("Message", bounds = Bounds(0, 1800, 900, 1900), editable = true)
     private val screen = FakeScreen(tree = FakeNode(kids = mutableListOf(field, send)))
     private val notes = FakeNotifications()
+    private val launcher = FakeLauncher()
+    private val share = MemoryShare()
+    private val status = FakeStatus()
     private val link = HubLink(
-        store, deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, FakeStatus(), "0.1.0-test",
-        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, screen, FakeLauncher(), "org.aevora.agent"), FilesTool(MemoryShare()),
+        store, deviceKey, KeyPath.WRAPPED, guardian, sockets, scheduler, clock, status, "0.1.0-test",
+        approvals, NotificationsTool(guardian, notes), ScreenTools(guardian, screen, launcher, "org.aevora.agent"), FilesTool(share),
         MemoryAudit(), Backoff(random = Random(7)),
     ).also { it.start() }
     private var nextId = 1
@@ -163,6 +166,72 @@ class ScreenFlowTest {
             assertEquals("accessibility is off", it.reason())
         }
         assertNull(approvals.current())
+    }
+
+    @Test
+    fun killBetweenApproveAndTheEndOfTheSettleWaitActsOnNothing() {
+        for ((tool, args) in everyTool) {
+            val id = send(tool, *args)
+            assertEquals(id, approvals.current()?.requestId)
+            screen.onSettle = { store.kill = true } // the tile, the notification's Stop or the app, mid-wait
+            assertTrue(approvals.approve(id))
+            screen.onSettle = {}
+            store.kill = false
+        }
+        val rs = results()
+        assertEquals(everyTool.size, rs.size)
+        rs.forEach {
+            assertEquals(ResultStatus.DENIED, it.status)
+            assertEquals(Approvals.STOPPED, it.reason())
+        }
+        assertEquals(emptyList<String>(), screen.acts)
+        assertEquals(emptyList<String>(), field.typed)
+        assertEquals(emptyList<String>(), launcher.launched)
+        assertEquals(0, screen.captures)
+    }
+
+    @Test
+    fun requestArrivingAfterKillButBeforeTheLinkStopsGetsNoCard() {
+        store.kill = true // set by AgentControl.kill before it stops the link
+        everyTool.forEach { (tool, args) -> send(tool, *args) }
+        send("list_notifications")
+        results().forEach {
+            assertEquals(ResultStatus.DENIED, it.status)
+            assertEquals(Approvals.STOPPED, it.reason())
+        }
+        assertEquals(everyTool.size + 1, results().size)
+        assertNull(approvals.current())
+        assertEquals(emptyList<String>(), screen.acts)
+    }
+
+    @Test
+    fun notificationsAndFilesRecheckTheAppInFrontAtExecution() {
+        share.files["a.txt"] = "hi".toByteArray()
+        val cases = listOf(
+            "com.chase.bank" to ScreenTools.SENSITIVE_FOREGROUND, // came up while the card waited
+            "org.aevora.agent" to ScreenTools.OWN_SCREEN, // the agent's own screen never left
+        )
+        for ((front, why) in cases) {
+            val ids = listOf(
+                send("list_notifications"),
+                send("put_file", "path" to JsonPrimitive("b.txt"), "base64" to JsonPrimitive("aGk=")),
+                send("get_file", "path" to JsonPrimitive("a.txt")),
+            )
+            screen.front = front
+            ids.forEach { assertTrue(approvals.approve(it)) }
+            screen.front = "org.example.chat"
+            results().takeLast(3).forEach {
+                assertEquals(ResultStatus.BLOCKED, it.status)
+                assertEquals(why, it.reason())
+            }
+        }
+        assertEquals(0, notes.reads)
+        assertEquals(setOf("a.txt"), share.files.keys) // b.txt never written
+        // device_status (compute) runs in front of a sensitive app, as Guardian's floor allows.
+        screen.front = "com.chase.bank"
+        send("device_status")
+        assertEquals(ResultStatus.DONE, results().last().status)
+        assertEquals(1, status.statusReads)
     }
 
     @Test

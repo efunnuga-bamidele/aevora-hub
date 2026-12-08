@@ -35,6 +35,8 @@ ENVELOPE_TYPES = {
     "error": "Error",
 }
 MAX_LIFETIME = 120  # seconds an ActionRequest may live (issued_at to expires_at)
+MAX_FUTURE_SKEW = 60  # seconds issued_at may be ahead of the device clock (the Heartbeat window too)
+LINK_START_GRACE = 5  # seconds issued_at may be before the link session started
 
 
 class ProtocolError(ValueError):
@@ -135,7 +137,7 @@ def parse_envelope(text):
 class ReplayError(Exception):
     def __init__(self, reason):
         super().__init__(reason)
-        self.reason = reason  # lifetime | expired | replayed | full
+        self.reason = reason  # lifetime | future | expired | before_link_start | replayed | full
 
 
 class ReplayGuard:
@@ -143,11 +145,15 @@ class ReplayGuard:
 
     Ids are remembered until their expires_at passes (after which the request is refused as
     expired anyway), so memory is bounded by `capacity`; when full, new requests are refused.
+    A request issued more than MAX_FUTURE_SKEW seconds ahead of the clock is refused, and so is
+    one issued more than LINK_START_GRACE seconds before `link_started_at` (the start of this
+    link session, persisted by the device), since ids seen before a restart are forgotten.
     """
 
-    def __init__(self, capacity=4096, clock=time.time):
+    def __init__(self, capacity=4096, clock=time.time, link_started_at=None):
         self._capacity = capacity
         self._clock = clock
+        self.link_started_at = link_started_at
         self._seen = {}
         self._expiry = []  # heap of (expires_at, id)
 
@@ -156,8 +162,12 @@ class ReplayGuard:
         if not 0 <= expires - issued <= MAX_LIFETIME:
             raise ReplayError("lifetime")
         now = self._clock()
+        if issued > now + MAX_FUTURE_SKEW:
+            raise ReplayError("future")
         if now >= expires:
             raise ReplayError("expired")
+        if self.link_started_at is not None and issued < self.link_started_at - LINK_START_GRACE:
+            raise ReplayError("before_link_start")
         while self._expiry and self._expiry[0][0] <= now:
             _, old = heapq.heappop(self._expiry)
             self._seen.pop(old, None)

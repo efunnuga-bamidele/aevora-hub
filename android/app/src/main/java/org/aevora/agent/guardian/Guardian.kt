@@ -67,6 +67,10 @@ class Guardian(taxonomyJson: String, private val picklist: () -> Set<String> = {
     private val iban: Pattern
     private val secretWord: Pattern
     private val credential: Pattern
+    private val otpPatterns: List<Pattern>
+
+    private class OffLimits(val packages: Pattern, val tools: Set<String>, val reason: String)
+    private val offLimits: List<OffLimits>
 
     init {
         val decisionIds = taxonomy.getValue("decisions").jsonArray.map { it.jsonPrimitive.content }
@@ -109,6 +113,12 @@ class Guardian(taxonomyJson: String, private val picklist: () -> Set<String> = {
         iban = compile(secret.getValue("iban").jsonObject)
         secretWord = compile(secret.getValue("secret_word").jsonObject)
         credential = compile(secret.getValue("credential").jsonObject)
+        otpPatterns = secret.getValue("otp_patterns").jsonObject.getValue("patterns").jsonArray.map { compile(it.jsonObject) }
+
+        offLimits = taxonomy.getValue("screen_off_limits").jsonObject.getValue("rules").jsonArray.map {
+            val rule = it.jsonObject
+            OffLimits(compile(rule.getValue("packages").jsonObject), rule.strings("tools"), rule.getValue("reason").jsonPrimitive.content)
+        }
     }
 
     /** SEND, POST, SHARE, CALL: the floor's `never_allow`; always a card, showing the exact text. */
@@ -126,7 +136,17 @@ class Guardian(taxonomyJson: String, private val picklist: () -> Set<String> = {
             sensitiveAppName.matcher(id).find() || sensitiveAppName.matcher(name).find()
     }
 
-    /** Card numbers (Luhn-checked), IBANs, PINs and codes, API keys, private keys. */
+    /**
+     * Why screen tool [tool] may not run with [pkg] in front (or, for `open_app`, as its target):
+     * settings, install and permission screens for acting tools, SystemUI for reads. Null if it may.
+     */
+    fun screenOffLimits(tool: String, pkg: String): String? =
+        offLimits.firstOrNull { tool in it.tools && it.packages.matcher(pkg).find() }?.reason
+
+    /** False for the categories the sensitive-app floor lets run with a sensitive app in front (`compute`). */
+    fun blocksInSensitiveApp(category: String): Boolean = category !in sensitiveAppBlockExcept
+
+    /** Card numbers (Luhn-checked), IBANs, PINs and codes, one-time codes, API keys, private keys. */
     fun looksSecret(text: String): Boolean {
         val m = cardShape.matcher(text)
         while (m.find()) {
@@ -134,8 +154,13 @@ class Guardian(taxonomyJson: String, private val picklist: () -> Set<String> = {
                 .map { Character.digit(it, 10) }.toArray()
             if (digits.size in cardDigitsMin..cardDigitsMax && luhn(digits)) return true
         }
-        return iban.matcher(text).find() || secretWord.matcher(text).find() || credential.matcher(text).find()
+        return iban.matcher(text).find() || secretWord.matcher(text).find() || credential.matcher(text).find() ||
+            otpPatterns.any { it.matcher(text).find() }
     }
+
+    /** [looksSecret] over text shown in parts (a title and its text, a label and its value), joined by newlines. */
+    fun looksSecretJoined(vararg parts: String?): Boolean =
+        looksSecret(parts.filterNot { it.isNullOrEmpty() }.joinToString("\n"))
 
     /** The preset rule alone, before any floor. */
     fun presetDecision(category: String, preset: String): Decision {

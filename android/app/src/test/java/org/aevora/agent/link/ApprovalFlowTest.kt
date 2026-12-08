@@ -182,6 +182,37 @@ class ApprovalFlowTest {
     }
 
     @Test
+    fun noCardIsShownOrApprovedOnceKilled() {
+        var killed = false
+        val gated = Approvals(guardian, grants, scheduler, clock, lock) { killed }
+        val ran = mutableListOf<String>()
+        val replies = mutableListOf<ToolOutcome>()
+        val run = { r: ActionRequest -> ran += r.id; ToolOutcome(ResultStatus.DONE, JsonObject(emptyMap())) }
+        assertTrue(gated.submit(req(), run) { replies += it })
+        killed = true // AgentControl.kill sets the flag before it stops the link
+        assertFalse(gated.approve("req-00000001"))
+        assertFalse(gated.submit(req(id = "req-00000002"), run) { replies += it })
+        killed = false
+        assertEquals(listOf("req-00000001"), listOfNotNull(gated.current()?.requestId))
+        assertEquals(emptyList<String>(), ran)
+        assertEquals(emptyList<ToolOutcome>(), replies)
+    }
+
+    @Test
+    fun withoutAScreenLockNothingIsApprovedAndTheCardAnswersNoScreenLock() {
+        lock.secure = false // unlocked is only a swipe
+        send(req())
+        assertFalse(approvals.approve("req-00000001"))
+        assertEquals(0, notes.reads)
+        assertTrue(approvals.deny("req-00000001", Approvals.NO_SCREEN_LOCK))
+        val r = results().single()
+        assertEquals(ResultStatus.DENIED, r.status)
+        assertEquals("no screen lock", r.reason())
+        assertEquals(0, notes.reads)
+        assertNull(approvals.current())
+    }
+
+    @Test
     fun queueOverflowIsBusy() {
         for (i in 1..7) send(req(id = "req-0000000$i"))
         val r = results().single()

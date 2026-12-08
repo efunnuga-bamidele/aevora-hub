@@ -67,6 +67,11 @@ class AgentStore(private val kv: KeyValueStore) {
         @Synchronized get() = kv.getString(SHARE_TREE)
         @Synchronized set(value) = if (value == null) kv.remove(listOf(SHARE_TREE)) else kv.putString(SHARE_TREE, value)
 
+    /** When the link last started (Unix seconds): ActionRequests issued before it are refused. */
+    var linkStartedAt: Long?
+        @Synchronized get() = kv.getLong(LINK_STARTED_AT)
+        @Synchronized set(value) = if (value == null) kv.remove(listOf(LINK_STARTED_AT)) else kv.putLong(LINK_STARTED_AT, value)
+
     /** The next Heartbeat seq, persisted before it is used so a restart never repeats one. */
     @Synchronized
     fun nextSeq(): Long {
@@ -82,6 +87,7 @@ class AgentStore(private val kv: KeyValueStore) {
         const val KILL = "kill"
         const val PRESET = "preset"
         const val SEQ = "heartbeat_seq"
+        const val LINK_STARTED_AT = "link_started_at"
         const val PICKLIST = "sensitive_app_picklist"
         const val PICKLIST_SEEN = "sensitive_app_picklist_seen"
         const val SHARE_TREE = "share_tree_uri"

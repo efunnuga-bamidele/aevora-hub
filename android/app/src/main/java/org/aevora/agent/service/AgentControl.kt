@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.service.quicksettings.TileService
 import org.aevora.agent.AgentApplication
+import org.aevora.agent.link.KillSwitch
 
 /** The one place that starts the agent, flips the kill switch, and unpairs. */
 object AgentControl {
@@ -25,10 +26,15 @@ object AgentControl {
         return start(context)
     }
 
-    /** Kill switch: persist kill=true, void approval cards and grants, then stop the service (which closes the link). */
+    /**
+     * Kill switch: persist kill=true first (from then on no card is shown or approved, and an
+     * approved action in flight stops before it acts), void approval cards and grants, stop the
+     * link in the background (it may wait for an action in flight; see [KillSwitch]), then stop
+     * the service. Returns at once, so the tile and the notification's Stop never stall.
+     */
     fun kill(context: Context) {
-        app(context).store.kill = true
-        app(context).approvals.voidAll()
+        val app = app(context)
+        app.killSwitch.kill(app.linkSlot)
         context.stopService(Intent(context, AgentService::class.java))
         refreshTile(context)
     }

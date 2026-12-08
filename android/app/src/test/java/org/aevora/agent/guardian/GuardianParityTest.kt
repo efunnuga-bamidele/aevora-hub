@@ -56,6 +56,28 @@ class GuardianParityTest {
     }
 
     @Test
+    fun secretTextInPartsMatchesPython() {
+        val cases = cases("secret_joined")
+        assertTrue(cases.any { it.getValue("secret").jsonPrimitive.boolean })
+        val mismatches = cases.filter {
+            val parts = it.getValue("parts").jsonArray.map { p -> p.jsonPrimitive.content }
+            guardian.looksSecretJoined(*parts.toTypedArray()) != it.getValue("secret").jsonPrimitive.boolean
+        }
+        assertEquals(emptyList<JsonObject>(), mismatches)
+    }
+
+    @Test
+    fun screenOffLimitsMatchPython() {
+        val cases = cases("screen_off_limits")
+        assertTrue(cases.any { it.getValue("reason") !is JsonNull })
+        val mismatches = cases.filter {
+            val expected = it.getValue("reason").takeUnless { r -> r is JsonNull }?.jsonPrimitive?.content
+            guardian.screenOffLimits(it.getValue("tool").jsonPrimitive.content, it.getValue("package").jsonPrimitive.content) != expected
+        }
+        assertEquals(emptyList<JsonObject>(), mismatches)
+    }
+
+    @Test
     fun unknownCategoryOrPresetRefused() {
         for (c in cases("unknown")) {
             assertThrows(IllegalArgumentException::class.java) {

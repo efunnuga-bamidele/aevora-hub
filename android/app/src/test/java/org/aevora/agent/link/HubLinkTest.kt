@@ -157,6 +157,32 @@ class HubLinkTest {
     }
 
     @Test
+    fun requestFromBeforeARestartIsNotExecutedAgain() {
+        val first = request()
+        link().start()
+        sockets.last.receive(first)
+        assertEquals(clock.now, store.linkStartedAt)
+        clock.now += 30 // the app restarts: a new link, a new (empty) replay guard, the same store
+        link().start()
+        sockets.last.receive(first) // the same signed request, still unexpired
+        val refused = sockets.last.results().single()
+        assertEquals(ResultStatus.BLOCKED, ActionResult.fromJson(refused).status)
+        assertEquals("before_link_start", (refused["result"] as JsonObject).str("reason"))
+        sockets.last.receive(request(id = "req-00000002"))
+        assertEquals(2, status.statusReads)
+    }
+
+    @Test
+    fun futureDatedRequestIsNotExecuted() {
+        link().start()
+        sockets.last.receive(request(issuedAt = clock.now + 10 * 86_400))
+        val refused = sockets.last.results().single()
+        assertEquals(ResultStatus.BLOCKED, ActionResult.fromJson(refused).status)
+        assertEquals("future", (refused["result"] as JsonObject).str("reason"))
+        assertEquals(0, status.statusReads)
+    }
+
+    @Test
     fun expiredRequestIsNotExecuted() {
         link().start()
         sockets.last.receive(request(issuedAt = clock.now - 120))

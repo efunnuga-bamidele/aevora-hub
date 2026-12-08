@@ -1,5 +1,6 @@
 package org.aevora.agent.link
 
+import java.util.concurrent.Executor
 import org.aevora.agent.core.ActionRequest
 import org.aevora.agent.core.ResultStatus
 import org.aevora.agent.guardian.ApprovalCard
@@ -12,9 +13,10 @@ import org.aevora.agent.guardian.Guardian
  * [MAX_QUEUED] more wait behind it and any further request is answered "busy". A card left
  * unanswered until its request expires (at most [MAX_WAIT_S]) is denied "no answer".
  *
- * Approve works only while [lock] says the device is unlocked. It mints a single-use grant bound
+ * Approve works only while [lock] says a screen lock is set and the device is unlocked. It mints a single-use grant bound
  * to the request id, tool and exact args, and the action runs only if that grant still matches at
  * execution time. [voidAll] (the kill switch, or the agent stopping) clears every card and grant.
+ * While [halted] (the kill switch is on) no card is shown or approved and no granted action runs.
  *
  * Callbacks ([onChange], each request's run and reply) are made without holding this object's
  * lock, so they may call back into the link.
@@ -25,6 +27,7 @@ class Approvals(
     private val scheduler: Scheduler,
     private val clock: Clock,
     private val lock: DeviceLock,
+    private val halted: () -> Boolean = { false },
 ) {
     private class Pending(
         val req: ActionRequest,
@@ -48,7 +51,8 @@ class Approvals(
 
     /**
      * Shows or queues a card for [req], with [detail] as an extra line and [action] as its title
-     * (null: the tool's own); false when the queue is full (the caller answers "busy").
+     * (null: the tool's own); false when the queue is full (the caller answers "busy") or the
+     * kill switch is on.
      */
     fun submit(
         req: ActionRequest,
@@ -58,6 +62,7 @@ class Approvals(
         reply: (ToolOutcome) -> Unit,
     ): Boolean {
         synchronized(this) {
+            if (halted()) return false
             if (active != null && queue.size >= MAX_QUEUED) return false
             val now = clock.now()
             val deadline = minOf(req.expiresAt, now + MAX_WAIT_S)
@@ -78,7 +83,7 @@ class Approvals(
         val grant: Grant
         synchronized(this) {
             pending = active?.takeIf { it.req.id == requestId } ?: return false
-            if (!lock.unlocked()) return false
+            if (halted() || !lock.secure() || !lock.unlocked()) return false
             val now = clock.now()
             if (now >= pending.card.deadline) return false // its timer answers "no answer"
             pending.timer?.cancel()
@@ -90,8 +95,12 @@ class Approvals(
         return true
     }
 
-    /** The owner denied the card on screen. Works whether or not the device is locked. */
-    fun deny(requestId: String): Boolean {
+    /**
+     * The owner denied the card on screen ([reason] [DENIED_ON_DEVICE]), or the card refused it
+     * because no screen lock is set ([NO_SCREEN_LOCK]). Works whether or not the device is locked.
+     */
+    fun deny(requestId: String, reason: String = DENIED_ON_DEVICE): Boolean {
+        require(reason == DENIED_ON_DEVICE || reason == NO_SCREEN_LOCK) { "unknown reason: $reason" }
         val pending: Pending
         synchronized(this) {
             pending = active?.takeIf { it.req.id == requestId } ?: return false
@@ -99,12 +108,16 @@ class Approvals(
             active = queue.removeFirstOrNull()
         }
         onChange()
-        pending.reply(ToolOutcome.reason(ResultStatus.DENIED, DENIED_ON_DEVICE))
+        pending.reply(ToolOutcome.reason(ResultStatus.DENIED, reason))
         return true
     }
 
-    /** The kill switch or the agent stopping: every card and every unused grant is void. */
-    fun voidAll() {
+    /**
+     * The kill switch or the agent stopping: every card and every unused grant is void at once; the
+     * voided cards are answered "stopped" on [replyOn] (the caller's thread unless given), since an
+     * answer waits for the link's lock.
+     */
+    fun voidAll(replyOn: Executor = Executor { it.run() }) {
         val voided: List<Pending>
         synchronized(this) {
             voided = listOfNotNull(active) + queue
@@ -115,13 +128,15 @@ class Approvals(
         }
         if (voided.isEmpty()) return
         onChange()
-        voided.forEach { it.reply(ToolOutcome.reason(ResultStatus.DENIED, STOPPED)) }
+        replyOn.execute { voided.forEach { it.reply(ToolOutcome.reason(ResultStatus.DENIED, STOPPED)) } }
     }
 
-    /** Runs [req] only if [grant] is live and bound to exactly its id, tool and args. */
-    internal fun runGranted(grant: Grant, req: ActionRequest, run: (ActionRequest) -> ToolOutcome): ToolOutcome =
-        if (grants.consume(grant, req.id, req.tool, req.args)) run(req)
-        else ToolOutcome.reason(ResultStatus.DENIED, GRANT_REFUSED)
+    /** Runs [req] only if [grant] is live and bound to exactly its id, tool and args, and the kill switch is off. */
+    internal fun runGranted(grant: Grant, req: ActionRequest, run: (ActionRequest) -> ToolOutcome): ToolOutcome = when {
+        !grants.consume(grant, req.id, req.tool, req.args) -> ToolOutcome.reason(ResultStatus.DENIED, GRANT_REFUSED)
+        halted() -> ToolOutcome.stopped()
+        else -> run(req)
+    }
 
     private fun timeout(pending: Pending) {
         synchronized(this) {
@@ -146,6 +161,7 @@ class Approvals(
         const val NO_ANSWER = "no answer"
         const val BUSY = "busy"
         const val DENIED_ON_DEVICE = "denied on the device"
+        const val NO_SCREEN_LOCK = "no screen lock"
         const val STOPPED = "the agent stopped"
         const val GRANT_REFUSED = "the approval does not match this action"
     }

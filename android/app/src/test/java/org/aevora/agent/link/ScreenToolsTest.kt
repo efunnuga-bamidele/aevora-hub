@@ -71,7 +71,7 @@ class ScreenToolsTest {
                 val outcome = tools.run(r, front, null)
                 assertEquals(r.tool, ResultStatus.BLOCKED, outcome.status)
                 assertEquals(ScreenTools.SENSITIVE_FOREGROUND, reason(outcome))
-                assertEquals(ResultStatus.BLOCKED, tools.check()!!.status)
+                assertEquals(ResultStatus.BLOCKED, tools.check(r.tool)!!.status)
             }
         }
         nothingActed()
@@ -209,6 +209,65 @@ class ScreenToolsTest {
         assertEquals(listOf("org.example.maps"), launcher.launched)
     }
 
+    /** Settings, the package installers, Play Store, permission controllers, Play services, MIUI security. */
+    private val settingsFamily = listOf(
+        "com.android.settings", "com.samsung.android.settings", "com.google.android.packageinstaller",
+        "com.android.packageinstaller", "com.miui.packageinstaller", "com.android.vending",
+        "com.google.android.permissioncontroller", "com.android.permissioncontroller",
+        "com.google.android.gms", "com.miui.securitycenter",
+    )
+
+    @Test
+    fun actingToolsRefuseSettingsInstallAndPermissionScreens() {
+        for (front in settingsFamily) {
+            screen.front = front
+            for (r in everyTool.filter { it.tool in setOf("tap", "scroll", "type_text") }) {
+                assertEquals("$front ${r.tool}", ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.check(r.tool)!!)) // decision time
+                val outcome = runNow(r) // execution re-check
+                assertEquals(ResultStatus.BLOCKED, outcome.status)
+                assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(outcome))
+            }
+            assertNull(tools.check("read_screen")) // reading Settings is fine
+            assertNull(tools.check("back"))
+        }
+        nothingActed()
+    }
+
+    @Test
+    fun openAppRefusesSettingsInstallAndPermissionApps() {
+        for (pkg in settingsFamily) {
+            val r = req("open_app", "package" to s(pkg))
+            assertEquals(pkg, ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.aim(r).refused!!)) // decision time
+            assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.run(r, screen.front, null))) // execution
+        }
+        nothingActed()
+    }
+
+    @Test
+    fun theSettingsAppCanStillBeChangedAwayFromWhileOrdinaryAppsAct() {
+        screen.front = "com.android.settings"
+        runNow(req("back"))
+        runNow(req("home"))
+        assertEquals(listOf("back", "home"), screen.acts)
+        screen.front = "com.google.android.gms.maps" // only Play services itself is off-limits
+        assertNull(tools.check("tap"))
+    }
+
+    @Test
+    fun notificationShadeAndLockScreenAreNotRead() {
+        for (front in listOf("com.android.systemui", "com.android.keyguard")) {
+            screen.front = front
+            for (tool in listOf("read_screen", "screenshot")) {
+                assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, reason(tools.check(tool)!!))
+            }
+            val outcome = runNow(req("read_screen"))
+            assertEquals(ResultStatus.BLOCKED, outcome.status)
+            assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, reason(outcome))
+        }
+        assertEquals(0, title.textReads)
+        assertEquals(0, screen.captures)
+    }
+
     @Test
     fun scrollBackHomeAndSettleBeforeActing() {
         assertEquals(ResultStatus.DONE, runNow(req("scroll", "direction" to s("up"))).status)
@@ -217,5 +276,85 @@ class ScreenToolsTest {
         runNow(req("home"))
         assertEquals(listOf("scroll up", "back", "home"), screen.acts)
         assertEquals(4, screen.settles)
+    }
+
+    @Test
+    fun systemUiAndSystemDialogPackagesRefuseActingTools() {
+        // the screen-capture consent and USB prompts (SystemUI), VPN and certificate dialogs, MIUI permissions, Settings search
+        for (front in listOf(
+            "com.android.systemui", "com.android.vpndialogs", "com.android.certinstaller", "com.lbe.security.miui",
+            "com.xiaomi.market", "com.android.settings.intelligence",
+        )) {
+            screen.front = front
+            for (r in everyTool.filter { it.tool in setOf("tap", "scroll", "type_text") }) {
+                assertEquals("$front ${r.tool}", ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.check(r.tool)!!))
+                assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(runNow(r)))
+            }
+            val open = req("open_app", "package" to s(front))
+            assertEquals(ScreenTools.OFF_LIMITS_SETTINGS, reason(tools.aim(open).refused!!))
+        }
+        nothingActed()
+    }
+
+    @Test
+    fun aSystemWindowInFrontRefusesEveryActingTool() {
+        screen.systemWindow = true // e.g. "Start recording or casting?" over an ordinary app
+        for (r in everyTool.filter { it.tool in ScreenTools.ACTING }) {
+            assertEquals(r.tool, ScreenTools.SYSTEM_WINDOW, reason(tools.check(r.tool)!!)) // decision time
+            val outcome = runNow(r) // execution re-check
+            assertEquals(r.tool, ResultStatus.BLOCKED, outcome.status)
+            assertEquals(ScreenTools.SYSTEM_WINDOW, reason(outcome))
+        }
+        assertEquals(setOf("open_app", "tap", "scroll", "type_text"), ScreenTools.ACTING)
+        nothingActed()
+        assertNull(tools.check("read_screen")) // reads and the global keys are not acting on the dialog
+        assertNull(tools.check("back"))
+        screen.systemWindow = false
+        assertNull(tools.check("tap"))
+    }
+
+    @Test
+    fun aSystemWindowThatComesUpAfterApprovalStopsTheAction() {
+        val r = req("tap", "node_id" to n(4))
+        val target = tools.aim(r).target
+        screen.onSettle = { screen.systemWindow = true } // the consent dialog came up as the card closed
+        val outcome = tools.run(r, screen.front, target)
+        assertEquals(ScreenTools.SYSTEM_WINDOW, reason(outcome))
+        nothingActed()
+    }
+
+    private fun readTexts(vararg nodes: FakeNode): List<String?> {
+        screen.tree = FakeNode(bounds = Bounds(0, 0, 1080, 2400), kids = nodes.toMutableList())
+        val body = runNow(req("read_screen")).body.jsonObject
+        return (body.getValue("nodes") as JsonArray).map { (it.jsonObject["text"] as JsonPrimitive?)?.content }
+    }
+
+    @Test
+    fun aCodeSplitFromItsLabelIsHidden() {
+        assertEquals(listOf("[hidden]", "[hidden]", "Chats"), readTexts(FakeNode("Verification code"), FakeNode("482913"), FakeNode("Chats")))
+        assertEquals(listOf("Inbox", "[hidden]", "[hidden]"), readTexts(FakeNode("Inbox"), FakeNode("482913"), FakeNode("is your WhatsApp code")))
+        assertEquals(listOf("[hidden]", "[hidden]"), readTexts(FakeNode("O seu código"), FakeNode(desc = "482913")))
+        // a neighbour secret on its own is hidden by itself and does not hide its label
+        assertEquals(listOf("Card", "[hidden]"), readTexts(FakeNode("Card"), FakeNode("4111 1111 1111 1111")))
+        assertEquals(listOf("Calendar", "Meeting at 1430", "£25.00"), readTexts(FakeNode("Calendar"), FakeNode("Meeting at 1430"), FakeNode("£25.00")))
+    }
+
+    @Test
+    fun aCodeInAnEditableFieldIsHidden() {
+        val texts = readTexts(
+            FakeNode("Enter the code we sent", desc = null), FakeNode("Chats"),
+            FakeNode("482913", editable = true), FakeNode(" 4821 ", editable = true),
+            FakeNode("123456789", editable = true), FakeNode("1430"), FakeNode("Hi 4821", editable = true),
+        )
+        assertEquals(listOf("Enter the code we sent", "Chats", "[hidden]", "[hidden]", "123456789", "1430", "Hi 4821"), texts)
+    }
+
+    @Test
+    fun theLastListedNodeIsCheckedWithTheOneAfterTheCap() {
+        val filler = (0 until ScreenTools.MAX_NODES - 1).map { FakeNode("Item $it") }
+        screen.tree = FakeNode(kids = (filler + FakeNode("482913") + FakeNode("is your code")).toMutableList())
+        val nodes = (runNow(req("read_screen")).body.jsonObject.getValue("nodes") as JsonArray).map { it.jsonObject }
+        assertEquals(ScreenTools.MAX_NODES, nodes.size)
+        assertEquals("[hidden]", nodes.last().str("text"))
     }
 }

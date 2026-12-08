@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow SemVer once the first relea
 
 ## Unreleased
 
+- fix(android): acting tools refused on SystemUI, VPN, certificate, MIUI permission, Xiaomi Market and Settings-search screens, and while a system window is active; `screenshot` always asks; one-time codes caught across line breaks, title and text together, screen labels and their values, Portuguese and sign-in wording, spaced digits and codes in edit fields; kill returns at once; an obscured Approve says what is covering it.
+- fix(protocol): an ActionRequest may be issued up to 60 s ahead of the device clock (was 30 s), the same window as a Heartbeat.
 - feat(android): Aevora Share folder tools `list_files`, `get_file`, `put_file`, `delete_file` over a folder the owner picks with the Storage Access Framework (persisted grant, no broad storage permission); paths stay inside the folder (absolute, `..` and percent-encoded `..` refused); 5 MB limit, base64; `put_file` replaces a file only with `overwrite=true`, shown on the card; `delete_file` deletes files only and always asks.
 - feat(android): `screenshot` through the accessibility service, PNG at most 1280 px on the long side; refused while a sensitive app or the agent is in front, re-checked right before and after the capture; card "Take a screenshot of <app>".
 - feat(android): the pairing box enables Pair only for a pairing code, and says "That isn't a pairing code. Scan the QR shown on your Hub." for anything else.

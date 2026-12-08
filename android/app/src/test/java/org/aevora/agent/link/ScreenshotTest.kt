@@ -61,7 +61,8 @@ class ScreenshotTest {
         val id = send()
         val card = approvals.current()!!
         assertEquals("Take a screenshot of Chat", card.action)
-        assertEquals("App in front: org.example.chat", card.detail)
+        assertEquals("App in front: org.example.chat\n" + ScreenTools.SCREENSHOT_WARNING, card.detail)
+        assertEquals("Nothing in a screenshot is hidden. Check the screen before you approve.", ScreenTools.SCREENSHOT_WARNING)
         assertEquals(0, screen.captures)
         assertTrue(approvals.approve(id))
         val r = results().single()
@@ -118,10 +119,42 @@ class ScreenshotTest {
     }
 
     @Test
-    fun aRefusedCaptureIsAnError() {
-        store.preset = "operator" // read_device runs at once
-        screen.shot = Capture.Failed("the app in front does not allow screenshots")
+    fun theNotificationShadeIsNeverCaptured() {
+        screen.front = "com.android.systemui"
         send()
+        assertNull(approvals.current())
+        assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, results().single().reason())
+
+        screen.front = "org.example.chat"
+        val id = send()
+        screen.onSettle = { screen.front = "com.android.systemui" } // the shade was pulled down as the card closed
+        assertTrue(approvals.approve(id))
+        assertEquals(ScreenTools.OFF_LIMITS_SYSTEM_UI, results().last().reason())
+        assertEquals(0, screen.captures)
+    }
+
+    @Test
+    fun everyPresetAsksBeforeAScreenshot() {
+        for (preset in listOf("operator", "autopilot")) { // read_device runs at once there, but not a screenshot
+            store.preset = preset
+            val before = screen.captures
+            val id = send()
+            val card = approvals.current()!!
+            assertEquals(id, card.requestId)
+            assertTrue(card.detail!!.endsWith(ScreenTools.SCREENSHOT_WARNING))
+            assertEquals(before, screen.captures)
+            assertEquals(emptyList<ActionResult>(), results().filter { it.id == id })
+            assertTrue(approvals.approve(id))
+            assertEquals(ResultStatus.DONE, results().single { it.id == id }.status)
+        }
+        assertEquals(2, screen.captures)
+    }
+
+    @Test
+    fun aRefusedCaptureIsAnError() {
+        store.preset = "operator"
+        screen.shot = Capture.Failed("the app in front does not allow screenshots")
+        assertTrue(approvals.approve(send()))
         val r = results().single()
         assertEquals(ResultStatus.ERROR, r.status)
         assertEquals("the app in front does not allow screenshots", r.reason())

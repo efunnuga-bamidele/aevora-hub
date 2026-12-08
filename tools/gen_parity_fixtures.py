@@ -117,6 +117,31 @@ SECRET_TEXT_CASES = [
     "\U0001d7d2\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf"
     "\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf\U0001d7cf",
     "PIN is 1234", "pin　:　1234",
+    "G-482913 is your Google verification code.", "482913 is your WhatsApp code",
+    "Your code: 482913", "Your Monzo login code is 482913", "PIN 4821", "code is 482913",
+    "OTP 123-456", "Use 2FA token 1234 5678", "Code:482913", "one-time passcode ٤٨٢٩١٣",
+    "Meeting at 1430", "£25.00", "+44 7700 900123", "Call 0800 123 4567 to verify",
+    "Your code expires on 2026-12-08", "verify payment of £1250.00", "Postcode NE31 1AB",
+    "Meeting at 14:30, PIN reminder",
+    "Verification code\n482913", "Code\n482913", "O seu código é 482913", "CÓDIGO: 482913",
+    "codigo 482913", "Sua senha: 4821", "Use 482913 to sign in", "Use 4821 to log in",
+    "Your login code\n\n4821", "one time password 482913", "Your code is 4 8 2 9 1 3",
+    "Log in at 14:30", "Sign in by 2026-12-08", "Code 4 8 2", "1 2 3 4 5 6 7 8 9 0 code",
+]
+
+# Text shown in parts (a notification's title and text, a screen label and its value).
+SECRET_JOINED_CASES = [
+    ["Verification code", "482913"], ["482913", "is your WhatsApp code"], ["O seu código", "482913"],
+    ["Chat", "Meeting at 1430"], ["Code", ""], ["", "£25.00"], [],
+]
+
+SCREEN_PACKAGES = [
+    "com.android.settings", "com.samsung.android.settings", "com.google.android.packageinstaller",
+    "com.miui.packageinstaller", "com.android.vending", "com.google.android.permissioncontroller",
+    "com.google.android.gms", "com.miui.securitycenter", "com.sec.android.app.samsungapps", "com.xiaomi.mipicks",
+    "com.android.systemui", "com.android.keyguard", "com.android.vpndialogs", "com.android.certinstaller",
+    "com.lbe.security.miui", "com.xiaomi.market", "com.android.settings.intelligence", "com.xiaomi.marketplace",
+    "COM.ANDROID.SETTINGS", "com.whatsapp", "com.google.android.gms.maps", "org.example.settingsapp", "",
 ]
 
 
@@ -195,6 +220,9 @@ def build():
         "canonical_refused": refused,
         "sensitive_apps": [{"app": a, "sensitive": g.is_sensitive_app(a)} for a in APP_CASES],
         "secret_text": [{"text": t, "secret": g.looks_secret(t)} for t in SECRET_TEXT_CASES],
+        "secret_joined": [{"parts": parts, "secret": g.looks_secret_joined(*parts)} for parts in SECRET_JOINED_CASES],
+        "screen_off_limits": [{"tool": t, "package": pkg, "reason": g.screen_off_limits(t, pkg)}
+                              for pkg in SCREEN_PACKAGES for t in sorted(g.TOOLS)],
         "decisions": decisions,
         "unknown": [{"category": "format_disk", "preset": "assistant"},
                     {"category": "compute", "preset": "yolo"}],

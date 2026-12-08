@@ -1,8 +1,15 @@
 package org.aevora.agent.ui
 
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.widget.Button as ViewButton
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -28,42 +35,101 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import org.aevora.agent.AgentApplication
 import org.aevora.agent.guardian.ApprovalCard
+import org.aevora.agent.guardian.ApproveGate
 import org.aevora.agent.guardian.ArgLine
+import org.aevora.agent.guardian.CardMode
 import org.aevora.agent.guardian.LockedCardView
+import org.aevora.agent.link.Approvals
 import org.aevora.agent.link.Clock
 
 /**
- * The approval card. Over the lock screen it shows only [LockedCardView] (which device, unlock to
- * view) with Unlock and Deny; the action, target and args appear once the device is unlocked.
- * Approve also asks Android to dismiss the keyguard (PIN, pattern, password or biometric) and
- * approves only once that succeeded; the agent checks again that the device is unlocked before it
- * mints the grant. Deny always works.
+ * The approval card ([CardMode]). Over the lock screen, and from the moment the screen goes off,
+ * it shows only [LockedCardView] (which device, unlock to view) with Unlock and Deny; the action,
+ * target and args appear once the device is unlocked. Without a secure screen lock nothing can be
+ * approved: the card says so and answers the request "no screen lock". The lock is checked on
+ * resume, when the screen goes off and every quarter second; the agent checks again that a lock is
+ * set and the device is unlocked before it mints the grant. Deny always works.
+ *
+ * Against tapjacking: other apps' overlay windows are hidden while the card is up, Approve drops
+ * touches that pass through another window, and [ApproveGate] keeps Approve greyed out for 1.5 s
+ * after any card's details appear and approves only the card that was shown when the finger went
+ * down.
  */
 class ApprovalActivity : ComponentActivity() {
     private val app get() = application as AgentApplication
     private var message by mutableStateOf<String?>(null)
+    /** Shown after the card left, e.g. why it was refused. */
+    private var notice by mutableStateOf<String?>(null)
+    private var secure by mutableStateOf(true)
+    private var locked by mutableStateOf(true)
+    private var screenOff by mutableStateOf(false)
+    private val gate = ApproveGate { SystemClock.uptimeMillis() }
+
+    private val screenEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOff = true // hide the details now, before the keyguard comes up
+                    gate.shown(null)
+                }
+                Intent.ACTION_USER_PRESENT -> {
+                    screenOff = false
+                    refreshLock()
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)
         setTurnScreenOn(true)
+        window.setHideOverlayWindows(true)
+        refreshLock()
+        registerReceiver(
+            screenEvents,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+            },
+            RECEIVER_NOT_EXPORTED,
+        )
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val card by app.approvalNotifier.card.collectAsState()
                     val shown = card
-                    if (shown == null) {
-                        LaunchedEffect(Unit) { finish() }
-                    } else {
-                        CardScreen(shown)
+                    val shownNotice = notice
+                    when {
+                        shown != null -> CardScreen(shown)
+                        shownNotice != null -> NoticeScreen(shownNotice)
+                        else -> LaunchedEffect(Unit) { finish() }
                     }
                 }
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        refreshLock()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(screenEvents)
+        super.onDestroy()
+    }
+
+    private fun refreshLock() {
+        secure = getSystemService(KeyguardManager::class.java).isDeviceSecure
+        locked = deviceLocked()
+    }
+
+    private fun mode() = CardMode.of(secure, locked, screenOff)
 
     private fun deviceLocked(): Boolean {
         val km = getSystemService(KeyguardManager::class.java)
@@ -73,9 +139,17 @@ class ApprovalActivity : ComponentActivity() {
     /** Asks Android for the unlock screen; the card shows its details once that succeeded. */
     private fun unlock() {
         message = null
+        if (!deviceLocked()) { // only the screen went off; the owner is here
+            screenOff = false
+            return refreshLock()
+        }
         getSystemService(KeyguardManager::class.java).requestDismissKeyguard(
             this,
             object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    screenOff = false
+                    refreshLock()
+                }
                 override fun onDismissCancelled() {
                     message = "Unlock the device to view."
                 }
@@ -86,25 +160,44 @@ class ApprovalActivity : ComponentActivity() {
         )
     }
 
-    private fun approve(card: ApprovalCard) {
+    /** Approves [requestId], the card [ApproveGate] says was under the owner's finger. */
+    private fun approve(requestId: String) {
         message = null
-        val km = getSystemService(KeyguardManager::class.java)
-        if (!deviceLocked()) return answer { app.approvals.approve(card.requestId) }
-        km.requestDismissKeyguard(
-            this,
-            object : KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() = answer { app.approvals.approve(card.requestId) }
-                override fun onDismissCancelled() {
-                    message = "Unlock the device to approve."
-                }
-                override fun onDismissError() {
-                    message = "Unlock the device to approve."
-                }
-            },
-        )
+        refreshLock()
+        if (mode() != CardMode.OPEN) {
+            message = "Unlock the device to approve."
+            return
+        }
+        answer { app.approvals.approve(requestId) }
     }
 
     private fun deny(requestId: String) = answer { app.approvals.deny(requestId) }
+
+    /** No secure screen lock: the card is refused and the owner told how to fix it. */
+    private fun refuseNoLock(requestId: String) {
+        notice = CardMode.NO_LOCK_MESSAGE
+        Thread { app.approvals.deny(requestId, Approvals.NO_SCREEN_LOCK) }.start()
+    }
+
+    /**
+     * Approve's touches: obscured ones never count, and say what is in the way (the button drops
+     * fully obscured touches itself, see [onApproveFiltered]); see [ApproveGate] for the rest.
+     */
+    private fun onApproveTouch(event: MotionEvent) {
+        val obscured = (event.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)) != 0
+        val open = mode() == CardMode.OPEN
+        gate.shown(app.approvalNotifier.card.value?.requestId?.takeIf { open })
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> if (obscured) message = gate.obscured() else gate.down()
+            MotionEvent.ACTION_UP -> if (obscured) message = gate.obscured() else gate.up()?.let { approve(it) }
+            MotionEvent.ACTION_CANCEL -> gate.cancel()
+        }
+    }
+
+    /** A touch the button dropped for being obscured (filterTouchesWhenObscured): nothing is approved. */
+    private fun onApproveFiltered(event: MotionEvent) {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) message = gate.obscured()
+    }
 
     /** Answers off the main thread (the action may run straight after an approval). */
     private fun answer(block: () -> Boolean) {
@@ -116,15 +209,26 @@ class ApprovalActivity : ComponentActivity() {
     @Composable
     private fun CardScreen(card: ApprovalCard) {
         var now by remember { mutableLongStateOf(Clock.SYSTEM.now()) }
-        var locked by remember { mutableStateOf(deviceLocked()) }
+        val mode = mode()
+        gate.shown(card.requestId.takeIf { mode == CardMode.OPEN }) // a new card or newly shown details restart the wait
+        var waitMs by remember(card.requestId, mode) { mutableLongStateOf(gate.waitMs()) }
+        LaunchedEffect(card.requestId, mode) { if (mode != CardMode.NO_LOCK) notice = null }
         LaunchedEffect(card.requestId) {
             while (true) {
                 now = Clock.SYSTEM.now()
-                locked = deviceLocked()
-                delay(1_000)
+                refreshLock()
+                waitMs = gate.waitMs()
+                delay(250)
             }
         }
-        if (locked) return LockedScreen(card.locked(Build.MODEL), now)
+        when (mode) {
+            CardMode.NO_LOCK -> {
+                LaunchedEffect(card.requestId) { refuseNoLock(card.requestId) }
+                return NoticeScreen(CardMode.NO_LOCK_MESSAGE)
+            }
+            CardMode.LOCKED -> return LockedScreen(card.locked(Build.MODEL), now)
+            CardMode.OPEN -> Unit
+        }
         Column(
             Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -140,10 +244,41 @@ class ApprovalActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { approve(card) }) { Text("Approve") }
+                val live = waitMs == 0L
+                AndroidView(
+                    factory = { context ->
+                        object : ViewButton(context) {
+                            override fun onFilterTouchEventForSecurity(event: MotionEvent): Boolean =
+                                super.onFilterTouchEventForSecurity(event).also { if (!it) onApproveFiltered(event) }
+                        }.apply {
+                            filterTouchesWhenObscured = true
+                            setOnTouchListener { view, event ->
+                                onApproveTouch(event)
+                                if (event.actionMasked == MotionEvent.ACTION_UP) view.performClick()
+                                true
+                            }
+                        }
+                    },
+                    update = { button ->
+                        button.isEnabled = live
+                        button.text = if (live) "Approve" else "Approve (${(waitMs + 999) / 1000} s)"
+                    },
+                )
                 OutlinedButton(onClick = { deny(card.requestId) }) { Text("Deny") }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+
+    /** A message with Close, e.g. after a card was refused for want of a screen lock. */
+    @Composable
+    private fun NoticeScreen(text: String) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(text, style = MaterialTheme.typography.titleMedium)
+            Button(onClick = { finish() }) { Text("Close") }
         }
     }
 

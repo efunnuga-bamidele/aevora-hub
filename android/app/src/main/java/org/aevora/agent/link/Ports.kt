@@ -87,9 +87,13 @@ interface NotificationSource {
     fun active(): List<DeviceNotification>
 }
 
-/** True only while the device is unlocked: no keyguard showing and no credential needed. */
-fun interface DeviceLock {
+/** The device's screen lock, as approvals need it. */
+interface DeviceLock {
+    /** True only while the device is unlocked: no keyguard showing and no credential needed. */
     fun unlocked(): Boolean
+
+    /** True when a PIN, pattern, password or biometric lock is set; without one nothing is approved. */
+    fun secure(): Boolean
 }
 
 /** Edges of a node on screen, in screen pixels. */
@@ -142,6 +146,12 @@ interface ScreenPort : ForegroundTracker {
      * approved action reads or lands on the app underneath, not on the card.
      */
     fun settle()
+    /**
+     * True while the active or focused window is a system window (AccessibilityWindowInfo.TYPE_SYSTEM:
+     * a SystemUI dialog such as the screen-capture consent or a USB prompt, or the shade). True as
+     * well when the windows cannot be read, so acting fails safe.
+     */
+    fun systemWindowActive(): Boolean
     /** The active window's tree, or null. */
     fun root(): ScreenNode?
     fun tap(x: Int, y: Int): Boolean

@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Approval cards may open full screen; never relied on (the heads-up notification opens the card too). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- The approval card hides other apps' overlay windows while it is up (anti-tapjacking). -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
     <!-- The banking-apps picklist lists launcher apps only; no QUERY_ALL_PACKAGES. -->
     <queries>
