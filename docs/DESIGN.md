@@ -132,13 +132,18 @@ If nobody answers the card within 120 s the action is **denied**, and Claude is 
     Every result is marked as device content; the on-device card is the backstop.
 11. **Screens the agent never acts on.** The taxonomy's `screen_off_limits` keeps `open_app`, `tap`,
     `scroll` and `type_text` off settings, install and permission screens (Settings, package
-    installers, permission controllers, Google Play, Galaxy Store, Xiaomi GetApps, Play services,
-    MIUI Security), and keeps `read_screen` and `screenshot` off the notification shade and lock
-    screen. Checked when the request arrives and again right before acting.
+    installers, permission controllers, Google Play, Galaxy Store, Xiaomi GetApps and Market, Play
+    services, MIUI Security and permissions, Settings search, VPN and certificate dialogs, SystemUI),
+    and keeps `read_screen` and `screenshot` off the notification shade and lock screen. The acting
+    tools are also refused while the active window is a system window (the screen-capture consent,
+    USB prompts). Checked when the request arrives and again right before acting.
 12. **One-time codes hidden.** Verification codes, PINs and OTPs in notification and screen text
-    match the taxonomy's `otp_patterns` and are replaced by "[hidden]", like card numbers.
-13. **Kill stops actions in flight.** The kill switch persists first, then stops the link before
-    it returns. From then on no card is shown or approved, and an approved action still waiting
+    match the taxonomy's `otp_patterns` (across line breaks, in English and Portuguese, spaced
+    digits too) and are replaced by "[hidden]", like card numbers. A notification's title and text,
+    and a screen text and its neighbours, are also checked read together; an editable field holding
+    4-8 digits only is hidden.
+13. **Kill stops actions in flight.** The kill switch persists first and voids cards and grants,
+    then stops the link in the background, so the tile and Stop return at once. From then on no card is shown or approved, and an approved action still waiting
     (e.g. for its card to leave the screen) checks the switch again right before its gesture, text,
     app launch, screenshot or file change, and stops.
 14. **Card swap delay.** Approve is greyed out, with a countdown, for 1.5 s after any card's details
@@ -172,7 +177,7 @@ after the L4 ydotool decision.
 | `list_notifications` | READ · 1 | ask; sensitive apps hidden |
 | `open_app` | OPEN · 1 | ask |
 | `read_screen` (accessibility text) | READ · 1 | ask; refused over sensitive apps |
-| `screenshot` | READ · 1 | ask |
+| `screenshot` | READ · 1 | **always** ask (nothing in it is hidden) |
 | `tap`, `scroll`, `back`, `home` | TAP · 3 | ask |
 | `type_text` | TYPE_TEXT · 3 | ask, exact text on card |
 | `list_files`, `get_file` (Aevora Share folder only) | READ · 1 | ask |
