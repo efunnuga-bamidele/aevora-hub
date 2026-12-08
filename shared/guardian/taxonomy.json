@@ -331,7 +331,11 @@
     "type_text": "type_text",
     "put_file": "file_write",
     "reply_notification": "send",
-    "delete_file": "delete"
+    "delete_file": "delete",
+    "list_windows": "read_device",
+    "focus_window": "open",
+    "click": "tap",
+    "press_keys": "type_text"
   },
   "screen_off_limits": {
     "origin": "hub",

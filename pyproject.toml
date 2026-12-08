@@ -13,16 +13,20 @@ dependencies = ["cryptography>=42", "jsonschema>=4.18", "websockets>=13"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 # The Hub itself (hub/aevora_hub). fastmcp pulls in pydantic-core, a compiled (Rust) wheel.
 hub = ["fastmcp==4.2.7", "uvicorn>=0.30", "starlette>=0.40"]
+# The laptop adapter (laptop/aevora_laptop): the official MCP client for aevora-agent-mcp, and
+# jeepney (pure Python D-Bus) for the approval notification.
+laptop = ["mcp==2.3.0", "jeepney==0.9.0"]
 
 [project.scripts]
 aevora-hub = "aevora_hub.cli:main"
+aevora-laptop = "aevora_laptop.cli:main"
 
 [tool.setuptools]
-package-dir = { "aevora_shared" = "shared/aevora_shared", "aevora_hub" = "hub/aevora_hub" }
-packages = ["aevora_shared", "aevora_hub"]
+package-dir = { "aevora_shared" = "shared/aevora_shared", "aevora_hub" = "hub/aevora_hub", "aevora_laptop" = "laptop/aevora_laptop" }
+packages = ["aevora_shared", "aevora_hub", "aevora_laptop"]
 
 [tool.pytest.ini_options]
-testpaths = ["shared/tests", "tools/fakehub/tests", "hub/tests"]
-pythonpath = ["shared", "tools", "tools/fakehub", "hub"]
+testpaths = ["shared/tests", "tools/fakehub/tests", "hub/tests", "laptop/tests"]
+pythonpath = ["shared", "tools", "tools/fakehub", "hub", "laptop"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
