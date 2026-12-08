@@ -1,4 +1,5 @@
 """Laptop approvals and gates: Guardian, the approval notification, the lock, single-use grants."""
+import json
 import logging
 
 from aevora_shared import guardian
@@ -157,3 +158,22 @@ def test_advanced_presets_need_the_advanced_setting():
     assert store.Config(preset="operator").effective_preset == "assistant"
     assert store.Config(preset="operator", advanced=True).effective_preset == "operator"
     assert store.Config(preset="nonsense").effective_preset == guardian.DEFAULT_PRESET
+
+
+async def test_list_windows_hides_secret_looking_titles(tmp_path):
+    windows = [{"id": "{1}", "app": "org.kde.konsole", "title": "notes - Konsole"},
+               {"id": "{2}", "app": "firefox", "title": "Your one-time code is 482913"},
+               {"id": "{3}", "app": "kate", "title": "password: hunter2-secret"}]
+
+    class WindowAgent(FakeAgent):
+        async def call(self, tool, args, timeout):
+            self.calls.append((tool, args))
+            return [{"type": "text", "text": json.dumps(windows)}]
+
+    laptop, hub_key = make_laptop(tmp_path, agent=WindowAgent(), preset="trusted")
+    req = signed_request(hub_key, DEVICE, "list_windows", {})
+    result = await laptop.answer(req)
+    check(laptop, result, "done")
+    shown = json.loads(result["result"]["content"][0]["text"])
+    assert [w["title"] for w in shown] == ["notes - Konsole", "[hidden]", "[hidden]"]
+    assert "482913" not in json.dumps(result) and "hunter2" not in json.dumps(result)

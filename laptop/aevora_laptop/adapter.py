@@ -56,6 +56,30 @@ def battery_percent(root=POWER_SUPPLY):
     return None
 
 
+HIDDEN = "[hidden]"
+
+
+def hide_secret_titles(content):
+    """list_windows content with every window title that looks secret (on its own, or read with
+    the app name) replaced by "[hidden]", as the Android Agent does for screen and notification
+    text. Content that is not a window list is returned unchanged."""
+    out = []
+    for item in content:
+        if item.get("type") == "text":
+            try:
+                windows = json.loads(item["text"])
+            except (KeyError, TypeError, ValueError):
+                windows = None
+            if isinstance(windows, list) and all(isinstance(w, dict) for w in windows):
+                for w in windows:
+                    title, app = str(w.get("title", "")), str(w.get("app", ""))
+                    if guardian.looks_secret(title) or guardian.looks_secret_joined(app, title):
+                        w["title"] = HIDDEN
+                item = {**item, "text": json.dumps(windows)}
+        out.append(item)
+    return out
+
+
 def describe(tool, args):
     """The notification text: what will happen, exactly (shown on the laptop only, never logged)."""
     if tool == "screenshot":
@@ -199,6 +223,8 @@ class Laptop:
             return self._refuse(req, decision, "error", str(exc))
         except Exception:
             return self._refuse(req, decision, "error", "the Aevora Agent did not answer in time")
+        if req["tool"] == "list_windows":
+            content = hide_secret_titles(content)
         return self._finish(req, decision, "done", {"content": content})
 
     # --- link --------------------------------------------------------------------------------
